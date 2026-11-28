@@ -9,6 +9,8 @@ export interface TemplateVariables {
 }
 
 export interface TemplatesApi {
+  /** The templates folder (set in the settings, or the default). */
+  folder(): string;
   /** Template files in the templates folder. */
   list(): VaultPath[];
   /**

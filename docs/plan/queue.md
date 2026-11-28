@@ -56,9 +56,14 @@ link to where they are worked out.
 - **Server chats, what is left** (docs/plan/11): "what the chats changed" and taking a change
   back for chats on the server (their ledger is in the folder, the panel reads this window's);
   this device's agents in a shared vault beside the server's (step 4); private chats.
+- **More vault tools, as Claude in Pumice asked for them** (2026-11-27), roughly by use:
+  a rendered picture of a note (side-by-side pictures, sizes, figure numbers, frames, as drawings
+  already have); screenshots and console errors of a frame; what the user is looking at (open
+  note, cursor, selection); rename/move with links updated; what changed since it last read a
+  note, and by whom; suggestions or comments instead of edits; queries of properties, tags and
+  tasks.
 
 ## Media
-
 
 ## Open questions
 

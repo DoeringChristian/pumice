@@ -36,6 +36,7 @@ export const plugin = definePlugin({
     };
 
     const api: TemplatesApi = {
+      folder,
       list: () =>
         vault
           .files()

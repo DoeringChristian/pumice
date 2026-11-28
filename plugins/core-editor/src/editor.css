@@ -934,6 +934,24 @@ input.cm-pm-caption-id.is-editing {
 .cm-editor.cm-pm-at-media .cm-cursorLayer {
   visibility: hidden;
 }
+/* A caption begun, still empty: its cursor, after its label (the editor's own is lost in the
+   figure it is inside of). It is there only while the cursor is. */
+.cm-focused .cm-pm-caption.is-begun::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin-right: -2px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: cm-pm-caret-blink 1.2s steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-focused .cm-pm-caption.is-begun::after {
+    animation: none;
+  }
+}
 
 /* ---- nested lists: even steps, and a line for each level above -------------------------- */
 .cm-pm-indent {
@@ -1257,7 +1275,8 @@ input.cm-pm-caption-id.is-editing {
 
 /* ---- reading: as it is drawn for writing, with nothing to change it ----------------------- */
 .pm-is-reading .cm-pm-resize,
-.pm-is-reading .cm-pm-embed-menu:not(.cm-pm-embed-copy),
+.pm-is-reading .cm-pm-embed-edit,
+.pm-is-reading .cm-pm-embed-comment,
 .pm-is-reading .cm-pm-caption.is-empty,
 .pm-is-reading .cm-pm-media-caret-layer,
 .pm-is-reading .pm-table-add,

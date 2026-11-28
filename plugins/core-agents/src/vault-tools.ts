@@ -25,6 +25,8 @@ export interface VaultToolContext {
   index?: MetadataIndexApi;
   /** Drawings (absent: their tools are not offered). */
   drawings?: DrawingsApi;
+  /** The templates folder, where it is set (otherwise "templates", or "Templates" if only that is there). */
+  templates?: string;
 }
 
 /** A change a tool is about to make. */
@@ -465,6 +467,26 @@ export function vaultTools(ctx: VaultToolContext, opts: { readOnly?: boolean } =
 }
 
 /** What the assistants are told about the tools there are. */
+/** The vault's templates folder, if it has one. */
+export function templateFolder(
+  ctx: Pick<VaultToolContext, 'vault' | 'templates'>,
+): string | undefined {
+  const { vault } = ctx;
+  const folder =
+    ctx.templates?.replace(/\/+$/, '') ||
+    (!vault.get('templates') && vault.get('Templates') ? 'Templates' : 'templates');
+  return vault.get(folder)?.kind === 'folder' ? folder : undefined;
+}
+
+/** How to use the user's templates (nothing where there are none). */
+export function templatesGuide(ctx: Pick<VaultToolContext, 'vault' | 'templates'>): string {
+  const folder = templateFolder(ctx);
+  if (!folder) return '';
+  return `The user's templates for notes are in "${folder}/". Before you write a new note (a report, a log of results, a summary, …), look there (list_notes) for a template that fits the kind of note or the project, and if one does, start from it: read it and write the note in its structure. In a template, {{title}} is the note's name, {{date}} and {{time}} are now (YYYY-MM-DD and HH:mm, or the format after a colon, as in {{date:DD.MM.YYYY}}). Text between %% and %% is instructions for you, on what goes in a part and how to present it: follow them, and remove each one once you have filled in its part. An "id" property of a template is not copied. Change a template only when asked to.`;
+}
+
 export function vaultGuide(ctx: VaultToolContext): string {
-  return [NOTES_GUIDE, ctx.drawings ? DRAWING_GUIDE : ''].filter(Boolean).join('\n\n');
+  return [NOTES_GUIDE, ctx.drawings ? DRAWING_GUIDE : '', templatesGuide(ctx)]
+    .filter(Boolean)
+    .join('\n\n');
 }

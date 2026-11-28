@@ -26,7 +26,7 @@ import {
 } from '@pumice/api';
 import { PreambleStore } from './preamble';
 import { mediaSize, placeholder } from './media-header';
-import { createIcon, createVideoPlayer } from '@pumice/ui';
+import { copyPicture, createIcon, createVideoPlayer, isPicture } from '@pumice/ui';
 import { numberRendered, setEmbedCaption, splitFigureLines } from './figures';
 import { showLightbox, showPicture } from './lightbox';
 import { renderTex } from './math';
@@ -589,6 +589,8 @@ export class ReaderImpl implements ReaderApi {
       url(): string | Promise<string>;
       /** Cmd/Ctrl-click; a click alone enlarges it. */
       open(): unknown;
+      /** Where it is in the vault (a picture from the web is not). */
+      path?: VaultPath;
     },
   ): Promise<void> {
     const img = document.createElement('img');
@@ -605,8 +607,9 @@ export class ReaderImpl implements ReaderApi {
       e.preventDefault();
       e.stopPropagation();
       if (e.metaKey || e.ctrlKey) of.open();
-      else showPicture(img);
+      else showPicture(img, (shown, at) => this.pictureMenu(shown, at));
     });
+    if (of.path) img.dataset.path = of.path;
     const url = await of.url();
     img.addEventListener('load', () => {
       if (img.src === url && img.naturalWidth)
@@ -622,6 +625,32 @@ export class ReaderImpl implements ReaderApi {
     // (Where the lightbox finds it, also while it is not loaded yet.)
     img.dataset.full = url;
     img.src = url;
+  }
+
+  /** The menu of a picture enlarged: copying it, as a picture or (where there are files) as one. */
+  private pictureMenu(shown: HTMLImageElement, at: { x: number; y: number }): void {
+    const path = shown.dataset.path;
+    if (!path || !isPicture(path)) return;
+    const { vault, workspace } = this.deps;
+    const shell = this.deps.ctx.tryUse(ShellService);
+    const failed = (e: unknown) =>
+      workspace.notify(
+        `The picture could not be copied: ${e instanceof Error ? e.message : String(e)}`,
+        { kind: 'warning' },
+      );
+    workspace.showContextMenu(
+      [
+        {
+          label: 'Copy image',
+          icon: 'image',
+          run: () => copyPicture(path, () => vault.readBinary(path)).catch(failed),
+        },
+        ...(shell?.copyFile
+          ? [{ label: 'Copy file', icon: 'file', run: () => shell.copyFile!(path).catch(failed) }]
+          : []),
+      ],
+      at,
+    );
   }
 
   private dropMedia(path: VaultPath): void {
@@ -712,6 +741,7 @@ export class ReaderImpl implements ReaderApi {
           size: ctx.size,
           url: () => this.blobUrl(path, extension, (d) => ctx.register(d)),
           open: () => this.deps.workspace.openFile(path, { newTab: true }),
+          path,
         });
       },
     });

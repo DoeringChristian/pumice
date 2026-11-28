@@ -660,10 +660,6 @@ export function attachMenuButton(
     edit?: () => void;
     /** Starts a comment on what is shown, without going to its source first. */
     comment?: () => void;
-    /** The text in the note that shows this: a button copies it, for another note. */
-    copy?: () => string;
-    /** A picture: the button copies the picture itself, with that text beside it. */
-    copyPicture?: () => Promise<void>;
     /**
      * Also when nothing in `host` is a picture, video or frame (a frame block that could not
      * be shown, a diagram): the buttons then stand in the corner of `host` itself. Such a
@@ -684,7 +680,7 @@ export function attachMenuButton(
   button.title = 'More';
   button.setAttribute('aria-label', 'More');
   button.append(createIcon('more-vertical', 14));
-  // From the corner to the left: more, copy, source, comment.
+  // From the corner to the left: more, source, comment.
   const buttons = [button];
   const extra = (name: string, label: string, icon: string, run: (b: HTMLElement) => void) => {
     const b = document.createElement('button');
@@ -705,24 +701,7 @@ export function attachMenuButton(
     host.append(b);
     buttons.push(b);
   };
-  const { edit, comment, copy, copyPicture } = opts;
-  if (copy)
-    extra(
-      'copy',
-      copyPicture ? 'Copy the picture (a note pastes it as its text)' : 'Copy as text for a note',
-      'copy',
-      (b) => {
-        void (copyPicture ? copyPicture() : navigator.clipboard.writeText(copy())).then(
-          () => {
-            // Shows for a moment that it did.
-            b.replaceChildren(createIcon('check', 14));
-            setTimeout(() => b.replaceChildren(createIcon('copy', 14)), 1200);
-          },
-          // (The picture could not be read or drawn: its text, at least.)
-          () => void navigator.clipboard.writeText(copy()).catch(() => undefined),
-        );
-      },
-    );
+  const { edit, comment } = opts;
   if (edit) extra('edit', 'Edit the source', 'code', edit);
   if (comment) extra('comment', 'Add a comment', 'message-square-plus', comment);
   const place = () => {
@@ -731,7 +710,7 @@ export function attachMenuButton(
     const outer = host.getBoundingClientRect();
     const right = Math.max(0, box.right - outer.left - 26);
     const top = `${Math.max(0, box.top - outer.top + 4)}px`;
-    // Without a gap where a button is not shown (while reading, only copying is left).
+    // Without a gap where a button is not shown (while reading, only "More" is left).
     let slot = 0;
     for (const b of buttons) {
       if (getComputedStyle(b).display === 'none') continue;

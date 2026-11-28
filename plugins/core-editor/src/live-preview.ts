@@ -125,11 +125,6 @@ export interface PreviewDeps {
   links?(): LinksApi | undefined;
   /** Runs a command of the app (of another plugin, which may not be there). */
   run?(command: string, arg?: unknown): void;
-  /**
-   * For an embedded picture of the vault: copies the picture itself, with `text` (how the note
-   * shows it) beside it on the clipboard. Absent for what is not such a picture.
-   */
-  pictureCopier?(target: string): ((text: string) => Promise<void>) | undefined;
 }
 
 export const previewDeps = Facet.define<PreviewDeps, PreviewDeps | undefined>({
@@ -957,7 +952,10 @@ class CaptionReferenceWidget extends WidgetType {
   }
 }
 
-/** A caption that is begun: its place, until there is text in it. */
+/**
+ * A caption that is begun: its label (if it has one) before the cursor, until there is text.
+ * Nothing stands in for the text: the cursor shows where it goes.
+ */
 class EmptyCaptionWidget extends WidgetType {
   constructor(readonly label: string | undefined) {
     super();
@@ -969,7 +967,8 @@ class EmptyCaptionWidget extends WidgetType {
     const el = document.createElement('span');
     el.className = 'cm-pm-caption is-text is-begun';
     if (this.label) el.dataset.label = `${this.label}: `;
-    el.textContent = 'Write a caption';
+    // (Holding the line's height, for the cursor to be seen in it.)
+    el.textContent = '\u200b';
     return el;
   }
 }
@@ -1204,9 +1203,6 @@ class EmbedWidget extends WidgetType {
       });
     }
     const reader = view.state.facet(previewDeps)?.reader;
-    // A picture of the vault is copied as itself (and as its text, for a note).
-    const copier = view.state.facet(previewDeps)?.pictureCopier?.(this.target);
-    const picture = copier ? { copyPicture: () => copier(sourceText()) } : {};
     // Events inside the widget do not reach the editor's own handlers.
     el.addEventListener('contextmenu', (e) => {
       if (!el.querySelector('.pm-embed-media, audio, iframe')) return;
@@ -1230,7 +1226,6 @@ class EmbedWidget extends WidgetType {
       view.focus();
     };
     /** The embed as it is written in the note, with attributes behind it. */
-    const sourceText = () => embedSource(view, el);
     /** A comment on the embed, started from the picture itself. */
     const commentOn = view.state.facet(previewDeps)?.comment;
     const comment = commentOn
@@ -1279,8 +1274,6 @@ class EmbedWidget extends WidgetType {
             attachMenuButton(el, menuAt, {
               edit: editSource,
               comment,
-              copy: sourceText,
-              ...picture,
             });
           },
         })
@@ -1289,7 +1282,7 @@ class EmbedWidget extends WidgetType {
           view.requestMeasure();
           caption();
           attachResizeHandle(view, el, resize);
-          attachMenuButton(el, menuAt, { edit: editSource, comment, copy: sourceText, ...picture });
+          attachMenuButton(el, menuAt, { edit: editSource, comment });
         });
       holdRoom(el, known, drawn);
     }
@@ -1467,7 +1460,6 @@ class BlockWidget extends WidgetType {
               deps.blockMenu?.(view, { from, to: from + source.length }, at);
             },
             {
-              copy: () => blockOf.get(el)!.source,
               edit: () => {
                 // The cursor inside the block shows its source.
                 const { source, from } = blockOf.get(el)!;
@@ -1703,7 +1695,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           );
         else
           decorations.push(
-            Decoration.widget({ widget: new EmptyCaptionWidget(label), side: 1 }).range(
+            Decoration.widget({ widget: new EmptyCaptionWidget(label), side: -1 }).range(
               captionFrom,
             ),
           );
@@ -2274,7 +2266,7 @@ function buildBlocks(state: EditorState): DecorationSet {
           decorations.push(Decoration.replace({}).range(caption.captionTo, captionLine.to));
         if (caption.captionFrom === caption.captionTo)
           decorations.push(
-            Decoration.widget({ widget: new EmptyCaptionWidget(undefined), side: 1 }).range(
+            Decoration.widget({ widget: new EmptyCaptionWidget(undefined), side: -1 }).range(
               caption.captionFrom,
             ),
           );

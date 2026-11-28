@@ -12,6 +12,7 @@ import {
 import {
   DRAWING_GUIDE,
   NOTES_GUIDE,
+  templatesGuide,
   vaultPath,
   vaultTools,
   type ToolSpec,
@@ -58,6 +59,8 @@ export interface ChatGptSessionDeps {
   guidance?(): string;
   /** Drawings read and changed as text (absent without the drawing plugin). */
   drawings?(): DrawingsApi | undefined;
+  /** The templates folder (absent without the templates plugin). */
+  templates?(): string;
 }
 
 const MODES = [
@@ -553,6 +556,7 @@ export class ChatGptSession implements ChatSession {
         instructions: [
           INSTRUCTIONS,
           this.deps.drawings?.() ? DRAWING_GUIDE : '',
+          templatesGuide(this.toolContext()),
           this.web ? WEB_INSTRUCTIONS : '',
           this.deps.guidance?.(),
         ]
@@ -657,6 +661,7 @@ export class ChatGptSession implements ChatSession {
       vault: this.deps.vault,
       index: this.deps.index,
       ...(drawings ? { drawings } : {}),
+      ...(this.deps.templates ? { templates: this.deps.templates() } : {}),
     };
   }
 

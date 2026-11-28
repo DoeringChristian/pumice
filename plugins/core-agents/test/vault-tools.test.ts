@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ChatStore } from '../src/chats';
-import { vaultPath, vaultTools, type VaultToolContext } from '../src/vault-tools';
+import { vaultGuide, vaultPath, vaultTools, type VaultToolContext } from '../src/vault-tools';
 
 function context(initial: Record<string, string>) {
   const text = new Map(Object.entries(initial));
@@ -76,5 +76,28 @@ describe('chat files', () => {
     for (const id of ['open', 'index', 'Ledger'])
       await expect(store.save(id, 'claude', said)).rejects.toThrow(/Not a chat id/);
     expect([...stored.keys()]).toEqual([]);
+  });
+
+  it('tells the agent about the templates where there are some', () => {
+    const vault = (folders: string[]) =>
+      ({
+        get: (p: string) => (folders.includes(p) ? { path: p, kind: 'folder' } : undefined),
+      }) as never;
+    const guide = (folders: string[], templates?: string) =>
+      vaultGuide({
+        files: undefined as never,
+        vault: vault(folders),
+        ...(templates ? { templates } : {}),
+      });
+    expect(guide([])).not.toContain('templates');
+    expect(guide(['templates'])).toContain('"templates/"');
+    expect(guide(['templates'])).toContain('%% and %%');
+    // Only "Templates" there: that one.
+    expect(guide(['Templates'])).toContain('"Templates/"');
+    // The folder set in the settings, if it is there.
+    expect(guide(['templates', 'Meta/Templates'], 'Meta/Templates/')).toContain(
+      '"Meta/Templates/"',
+    );
+    expect(guide(['templates'], 'Gone')).not.toContain('templates/"');
   });
 });

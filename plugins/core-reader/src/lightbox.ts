@@ -19,15 +19,18 @@ function picturesAround(img: HTMLImageElement): { pictures: HTMLImageElement[]; 
   return { pictures, at: Math.max(0, pictures.indexOf(img)) };
 }
 
+/** The menu of the picture shown (the one of the note it stands for), at the pointer. */
+export type PictureMenu = (picture: HTMLImageElement, at: { x: number; y: number }) => void;
+
 /** Enlarges a picture of a note; the arrow keys (or a swipe) go to the note's others. */
-export function showPicture(img: HTMLImageElement): void {
-  showLightbox(addressOf(img), img.alt, undefined, picturesAround(img));
+export function showPicture(img: HTMLImageElement, menu?: PictureMenu): void {
+  showLightbox(addressOf(img), img.alt, undefined, picturesAround(img), menu);
 }
 
 /**
  * A picture or a video enlarged over the whole window. A click, Escape or scrolling away
- * closes it; the wheel (with Ctrl/Cmd, or a pinch) zooms in on the pointer. A video has its
- * controls along the bottom and goes on from where the one in the note was; only its play
+ * closes it; the wheel (with Ctrl/Cmd, or a pinch on a trackpad or a screen) zooms in. A
+ * video has its controls along the bottom and goes on from where the one in the note was; only its play
  * button plays it. With `around`, the left and right arrow keys, or a swipe, show the picture
  * before or after it, zoomed in on the same place.
  */
@@ -36,6 +39,7 @@ export function showLightbox(
   alt = '',
   from?: HTMLVideoElement,
   around?: { pictures: HTMLImageElement[]; at: number },
+  menu?: PictureMenu,
 ): void {
   document.querySelector('.pm-lightbox')?.remove();
   const overlay = document.createElement('div');
@@ -128,31 +132,73 @@ export function showLightbox(
     close();
   };
   const onControls = (e: Event) => !!controls?.contains(e.target as Node);
+  /** Zooms to `next` around the point (`px`, `py`) of the window, which stays where it is. */
+  const zoomAround = (next: number, px: number, py: number) => {
+    next = Math.min(12, Math.max(1, next));
+    const rect = img.getBoundingClientRect();
+    const cx = px - (rect.left + rect.width / 2);
+    const cy = py - (rect.top + rect.height / 2);
+    x -= cx * (next / scale - 1);
+    y -= cy * (next / scale - 1);
+    scale = next;
+    if (scale === 1) x = y = 0;
+  };
   overlay.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       // Zoom around the pointer.
-      const next = Math.min(12, Math.max(1, scale * Math.exp(-e.deltaY / 250)));
-      const rect = img.getBoundingClientRect();
-      const cx = e.clientX - (rect.left + rect.width / 2);
-      const cy = e.clientY - (rect.top + rect.height / 2);
-      x -= cx * (next / scale - 1);
-      y -= cy * (next / scale - 1);
-      scale = next;
-      if (scale === 1) x = y = 0;
+      zoomAround(scale * Math.exp(-e.deltaY / 250), e.clientX, e.clientY);
       apply();
     },
     { passive: false },
   );
   // Drag to move around when zoomed in; a click without a drag closes.
   let drag: { x: number; y: number; ox: number; oy: number; moved: boolean } | undefined;
+  // Two fingers (a phone has no wheel): spreading them zooms in around the point between them,
+  // moving them moves the picture. Until both are lifted, nothing closes it or steps.
+  const fingers = new Map<number, { x: number; y: number }>();
+  let pinch: { distance: number; x: number; y: number } | undefined;
+  const twoFingers = () => {
+    const [a, b] = [...fingers.values()];
+    return {
+      distance: Math.max(1, Math.hypot(a!.x - b!.x, a!.y - b!.y)),
+      x: (a!.x + b!.x) / 2,
+      y: (a!.y + b!.y) / 2,
+    };
+  };
+  overlay.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const shown = around?.pictures[at];
+    if (shown && menu && !onControls(e)) menu(shown, { x: e.clientX, y: e.clientY });
+  });
   overlay.addEventListener('pointerdown', (e) => {
-    if (onControls(e)) return;
-    drag = { x: e.clientX, y: e.clientY, ox: x, oy: y, moved: false };
+    // (Not the right button, or Ctrl-click: that opens the menu, and does not close it.)
+    if (onControls(e) || e.button !== 0 || e.ctrlKey) return;
     overlay.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        pinch = twoFingers();
+        drag = undefined;
+        return;
+      }
+      if (fingers.size > 2 || pinch) return;
+    }
+    drag = { x: e.clientX, y: e.clientY, ox: x, oy: y, moved: false };
   });
   overlay.addEventListener('pointermove', (e) => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (fingers.size !== 2) return;
+      const now = twoFingers();
+      x += now.x - pinch.x;
+      y += now.y - pinch.y;
+      zoomAround(scale * (now.distance / pinch.distance), now.x, now.y);
+      pinch = now;
+      apply();
+      return;
+    }
     if (!drag) return;
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) drag.moved = true;
     if (scale > 1 && drag.moved) {
@@ -161,8 +207,21 @@ export function showLightbox(
       apply();
     }
   });
+  const lift = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    if (overlay.hasPointerCapture(e.pointerId)) overlay.releasePointerCapture(e.pointerId);
+    if (pinch) {
+      if (fingers.size === 0) pinch = undefined;
+      return false;
+    }
+    return true;
+  };
+  overlay.addEventListener('pointercancel', (e) => {
+    lift(e);
+    drag = undefined;
+  });
   overlay.addEventListener('pointerup', (e) => {
-    if (!drag) return;
+    if (!lift(e) || !drag) return;
     const moved = drag.moved;
     // Not zoomed in: a swipe to the side goes to the picture before or after.
     const dx = e.clientX - drag.x;
@@ -170,7 +229,6 @@ export function showLightbox(
       scale === 1 && Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(e.clientY - drag.y);
     drag = undefined;
     if (swiped) step(dx > 0 ? -1 : 1);
-    if (overlay.hasPointerCapture(e.pointerId)) overlay.releasePointerCapture(e.pointerId);
     if (!moved) close();
   });
   document.addEventListener('keydown', onKey, true);

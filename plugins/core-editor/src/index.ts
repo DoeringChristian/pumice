@@ -1,6 +1,6 @@
 import { EditorSelection, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { copyPicture, isPicture } from './copy-picture';
+
 import { indentLess, indentMore } from '@codemirror/commands';
 import { yUndoManagerKeymap } from 'y-codemirror.next';
 
@@ -28,7 +28,7 @@ import {
   type EditorExtensionContext,
   type PluginModule,
 } from '@pumice/api';
-import { h, settingItem, toggle } from '@pumice/ui';
+import { copyPicture, h, isPicture, settingItem, toggle } from '@pumice/ui';
 import manifestJson from '../manifest.json';
 import { ChangeTracker } from './changes';
 import { drawnHeights } from './heights';
@@ -220,13 +220,6 @@ export const plugin = definePlugin({
               run: (command, arg) => void ctx.commands.execute(command, arg).catch(() => undefined),
               embedMenu: (v, host, path, at) => showEmbedMenu(v, host, path, at),
               blockMenu: (v, block, at) => showBlockMenu(v, block, at),
-              pictureCopier: (target, notePath) => {
-                const file =
-                  ctx.tryUse(MetadataIndex)?.resolve(target, notePath)?.file.path ??
-                  (vault.get(target)?.kind === 'file' ? target : undefined);
-                if (!file || !isPicture(file)) return undefined;
-                return (text) => copyPicture(file, () => vault.readBinary(file), text);
-              },
               toolbarActions: () =>
                 [...toolbarActions].sort((a, b) => (a.order ?? 50) - (b.order ?? 50)),
               touch: () =>

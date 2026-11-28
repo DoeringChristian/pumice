@@ -62,6 +62,7 @@ export function WorkspaceRoot({ model, vaultName }: { model: WorkspaceModel; vau
       {right.open && model.panels.some((p) => p.side === 'right') && (
         <Sidebar model={model} side="right" vaultName={vaultName} />
       )}
+      <RightToggle model={model} />
       <StatusBar model={model} />
       <Overlays model={model} />
       <Notices model={model} />
@@ -161,8 +162,9 @@ function Ribbon({ model }: { model: WorkspaceModel }) {
   return (
     <nav className="pm-ribbon" aria-label="Ribbon">
       <button
-        className="pm-icon-button"
+        className="pm-icon-button pm-left-toggle"
         title="Toggle left sidebar"
+        aria-label="Toggle left sidebar"
         onClick={() => model.toggleSidebar('left')}
       >
         <Icon name="panel-left" />
@@ -209,16 +211,26 @@ function Ribbon({ model }: { model: WorkspaceModel }) {
       >
         <Icon name="settings" />
       </button>
-      {model.panels.some((p) => p.side === 'right') && (
-        <button
-          className="pm-icon-button"
-          title="Toggle right sidebar"
-          onClick={() => model.toggleSidebar('right')}
-        >
-          <Icon name="panel-right" />
-        </button>
-      )}
     </nav>
+  );
+}
+
+/**
+ * In the top right corner, as the left sidebar's is in the top left one: over the end of the tab
+ * bar, or of the right sidebar's header while it is open (the phone has it in its bar).
+ */
+function RightToggle({ model }: { model: WorkspaceModel }) {
+  if (model.layout === 'phone' || !model.panels.some((p) => p.side === 'right')) return null;
+  return (
+    <button
+      className="pm-icon-button pm-right-toggle"
+      title="Toggle right sidebar"
+      aria-label="Toggle right sidebar"
+      aria-pressed={model.sidebars.right.open}
+      onClick={() => model.toggleSidebar('right')}
+    >
+      <Icon name="panel-right" />
+    </button>
   );
 }
 

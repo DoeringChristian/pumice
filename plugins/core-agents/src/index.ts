@@ -5,6 +5,7 @@ import {
   Comments,
   Editor,
   MetadataIndex,
+  Templates,
   MarkdownSyntax,
   PlatformService,
   ShellService,
@@ -101,6 +102,8 @@ export const plugin = definePlugin({
     // chat starts, not now: the drawing plugin starts after this one (naming it as a dependency
     // would close a circle through the reader and the frames, which wait for this plugin).
     const drawingsNow = () => ctx.tryUse(Drawings);
+    // (The same for the templates: asked for when a chat starts.)
+    const templateFolder = () => ctx.tryUse(Templates)?.folder();
     const host = platform.process;
     const root = platform.vaultRoot ?? '';
     // A served folder: its agents run on its server, in chats the server keeps (docs/plan/11).
@@ -226,6 +229,7 @@ export const plugin = definePlugin({
                 saveMode: (id) => void ctx.settings.set('chatgptMode', id),
                 guidance,
                 drawings: drawingsNow,
+                templates: () => templateFolder() ?? '',
                 ...(platform.net ? { net: platform.net } : {}),
                 webAccess: () => ctx.settings.get('webAccess', true),
                 webAlwaysAllowed: () => !ctx.settings.get('webAsk', true),
@@ -239,7 +243,13 @@ export const plugin = definePlugin({
             )
           : new AgentSession(config, host!, own, guidance, saved, undefined, () => {
               const drawings = drawingsNow();
-              return { vault, index: ctx.use(MetadataIndex), ...(drawings ? { drawings } : {}) };
+              const templates = templateFolder();
+              return {
+                vault,
+                index: ctx.use(MetadataIndex),
+                ...(drawings ? { drawings } : {}),
+                ...(templates ? { templates } : {}),
+              };
             });
       ref.id = s.chatId;
       return s;
