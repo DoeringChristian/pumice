@@ -4,6 +4,7 @@ import {
   type CommentThread,
   type CommentsApi,
   type DocumentsApi,
+  type DrawingPlace,
   type LocatedThread,
   type MetadataIndexApi,
   type PlatformFs,
@@ -126,12 +127,19 @@ export class CommentStore implements CommentsApi {
     const text = this.deps.documents.peek(path) ?? (await this.deps.documents.read(path));
     const located = file.threads.map((t) => ({
       ...t,
-      // (Nothing is at hand of a text that an earlier version recorded as empty.)
-      range: t.anchor.exact ? resolveAnchor(text, t.anchor) : null,
+      // (Nothing is at hand of a text that an earlier version recorded as empty; a comment in
+      // a drawing is on no text.)
+      range: t.anchor.exact && !t.anchor.drawing ? resolveAnchor(text, t.anchor) : null,
     }));
-    return located.sort((a, b) =>
-      a.range && b.range ? a.range.from - b.range.from : a.range ? -1 : b.range ? 1 : 0,
-    );
+    // In a drawing from the top down, then from left to right.
+    const place = (t: LocatedThread) => t.anchor.drawing;
+    return located.sort((a, b) => {
+      const p = place(a);
+      const q = place(b);
+      if (p && q) return p.y - q.y || p.x - q.x;
+      if (p || q) return p ? -1 : 1;
+      return a.range && b.range ? a.range.from - b.range.from : a.range ? -1 : b.range ? 1 : 0;
+    });
   }
 
   addThread(
@@ -145,6 +153,33 @@ export class CommentStore implements CommentsApi {
       const thread: CommentThread = {
         id: newId(),
         anchor: createAnchor(text, range.from, range.to),
+        resolved: false,
+        comments: [
+          {
+            id: newId(),
+            author,
+            body,
+            created: new Date().toISOString(),
+            ...(opts.draft ? { draft: true } : {}),
+          },
+        ],
+      };
+      file.threads.push(thread);
+      return thread;
+    });
+  }
+
+  addDrawingThread(
+    path: VaultPath,
+    place: DrawingPlace,
+    body: string,
+    author = this.deps.author(),
+    opts: { draft?: boolean } = {},
+  ): Promise<CommentThread> {
+    return this.mutate(path, (file) => {
+      const thread: CommentThread = {
+        id: newId(),
+        anchor: { exact: '', prefix: '', suffix: '', start: 0, drawing: { ...place } },
         resolved: false,
         comments: [
           {
@@ -254,13 +289,15 @@ export class CommentStore implements CommentsApi {
   updateRanges(path: VaultPath, ranges: Map<string, { from: number; to: number }>, text: string) {
     if (!this.cache.get(path)?.threads.length) return Promise.resolve();
     // Text that was deleted, or may have come back: the lists are drawn again.
-    const threads = this.cache.get(path)!.threads;
+    // (Comments in a drawing are on no text.)
+    const threads = this.cache.get(path)!.threads.filter((t) => !t.anchor.drawing);
     const lost = threads.some((t) => {
       const r = ranges.get(t.id);
       return !r || r.from === r.to;
     });
     return this.mutate(path, (file) => {
       for (const t of file.threads) {
+        if (t.anchor.drawing) continue;
         const r = ranges.get(t.id);
         // Of deleted text the comment keeps what it was, and where (undo brings it back).
         if (!r || r.from === r.to) continue;

@@ -2,7 +2,7 @@ import { StateEffect, StateField, type EditorState, type Extension } from '@code
 import { Decoration, EditorView, showTooltip, type Tooltip } from '@codemirror/view';
 import type { AgentMention, EditorExtensionContext, VaultPath } from '@pumice/api';
 import { createIcon } from '@pumice/ui';
-import { attachMentionCompletion } from './mention';
+import { commentBox } from './comment-box';
 
 /**
  * Commenting where the text is: selecting text shows a small comment button next to it, and
@@ -86,149 +86,37 @@ const bubbleField = StateField.define<BubbleState>({
   },
 });
 
-/** The names an agent answers to in a comment, besides those of the open chats. */
-const AGENT_NAMES = ['agent', 'assistant', 'chatgpt', 'claude', 'codex', 'gemini'];
-
 function composerDom(
   view: EditorView,
   range: ComposerRange,
   deps: BubbleDeps,
   path: () => VaultPath | undefined,
 ): HTMLElement {
-  const box = document.createElement('div');
+  // The range as it is now (the note may have changed while the box was open).
+  const current = () => view.state.field(bubbleField).composer ?? range;
+  const box = commentBox({
+    agentAvailable: deps.agentAvailable,
+    mentions: deps.mentions,
+    defaultAgent: deps.defaultAgent,
+    recipient: (body) => {
+      const p = path();
+      return p === undefined ? Promise.resolve(undefined) : deps.recipient(p, current(), body);
+    },
+    submit: async (body) => {
+      const p = path();
+      if (p !== undefined) await deps.submit(p, current(), body);
+    },
+    saveDraft: (body) => {
+      const p = path();
+      if (p !== undefined) void deps.saveDraft(p, current(), body);
+    },
+    close: (refocus) => {
+      view.dispatch({ effects: openComposer.of(null) });
+      if (refocus) view.focus();
+    },
+  });
   // Over a picture's corner it reaches back over the picture, to stand at its comment button.
-  box.className = `pm-comment-popover${range.above ? ' is-over-media' : ''}`;
-  const input = document.createElement('textarea');
-  input.className = 'pm-comment-input';
-  input.rows = 2;
-  input.placeholder = deps.agentAvailable() ? 'Comment… (@agent asks the assistant)' : 'Comment…';
-  input.setAttribute('aria-label', 'Comment');
-  const close = () => {
-    view.dispatch({ effects: openComposer.of(null) });
-    view.focus();
-  };
-  const error = document.createElement('div');
-  error.className = 'pm-comment-error';
-  // Any agent that can be addressed, as `@name` in the text.
-  const names = () => [...AGENT_NAMES, ...deps.mentions().map((m) => m.mention)];
-  const mentionPattern = () =>
-    new RegExp(
-      `(^|[\\s(])@(?:${names()
-        .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('|')})(?![\\w-])\\s?`,
-      'i',
-    );
-  /** Whether there is something to say: a comment that only names its agent is not one yet. */
-  const written = () => !!input.value.replace(mentionPattern(), '$1').trim();
-  const send = async () => {
-    const body = input.value.trim();
-    const p = path();
-    if (!written() || p === undefined) return;
-    input.disabled = true;
-    try {
-      // The range as it is now (the note may have changed while the box was open).
-      const current = view.state.field(bubbleField).composer ?? range;
-      await deps.submit(p, current, body);
-      close();
-    } catch (e) {
-      input.disabled = false;
-      error.textContent = e instanceof Error ? e.message : String(e);
-    }
-  };
-  input.addEventListener('keydown', (e) => {
-    // Keep the editor's shortcuts out of the comment box.
-    e.stopPropagation();
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      void send();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-    }
-  });
-  const actions = document.createElement('div');
-  actions.className = 'pm-comment-popover-actions';
-  const mentionsAgent = () => mentionPattern().test(input.value);
-  // The agent the button stands for: the one written to last, or the app's own.
-  const usual = deps.defaultAgent() ?? 'agent';
-  const to = document.createElement('div');
-  to.className = 'pm-comment-recipient';
-  to.hidden = true;
-  let asked = 0;
-  const showRecipient = () => {
-    const mine = ++asked;
-    const p = path();
-    const current = view.state.field(bubbleField).composer ?? range;
-    void (p === undefined ? Promise.resolve(undefined) : deps.recipient(p, current, input.value))
-      .catch(() => undefined)
-      .then((name) => {
-        if (mine !== asked) return;
-        to.hidden = !name;
-        to.replaceChildren(...(name ? [createIcon('bot', 12), ` Goes to ${name}`] : []));
-      });
-  };
-  let ask: HTMLButtonElement | undefined;
-  if (deps.agentAvailable()) {
-    ask = document.createElement('button');
-    ask.type = 'button';
-    ask.className = 'pm-comment-ask';
-    ask.title = 'Send this comment to the assistant';
-    ask.append(createIcon('bot', 13), ` @${usual}`);
-    ask.addEventListener('mousedown', (e) => e.preventDefault());
-    ask.addEventListener('click', () => {
-      input.value = mentionsAgent()
-        ? input.value.replace(mentionPattern(), '$1')
-        : `@${usual} ${input.value}`;
-      sync();
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
-    actions.append(ask);
-  }
-  const hint = document.createElement('span');
-  hint.className = 'pm-comment-popover-hint';
-  hint.textContent = 'Enter to comment · Esc to cancel';
-  const ok = document.createElement('button');
-  ok.type = 'button';
-  ok.className = 'pm-comment-send';
-  ok.title = 'Comment (Enter)';
-  ok.setAttribute('aria-label', 'Comment');
-  ok.append(createIcon('send', 14));
-  ok.addEventListener('click', () => void send());
-  actions.append(hint, ok);
-  /** Grows the field with its text and reflects what is typed in the controls. */
-  const sync = () => {
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(180, input.scrollHeight)}px`;
-    ok.disabled = !written();
-    ask?.classList.toggle('is-on', mentionsAgent());
-    showRecipient();
-  };
-  input.addEventListener('input', sync);
-  input.placeholder = 'Add a comment…';
-  // Addressed to the agent written to last, unless that is switched off: the name is in the
-  // text, where it can be taken out or changed.
-  if (deps.agentAvailable() && deps.defaultAgent()) input.value = `@${deps.defaultAgent()} `;
-  requestAnimationFrame(sync);
-  box.append(input, attachMentionCompletion(input, deps.mentions), to, error, actions);
-  // A click elsewhere closes the box; what was written is kept as a draft, not sent.
-  const outside = (e: MouseEvent) => {
-    if (!box.isConnected) return document.removeEventListener('mousedown', outside, true);
-    if (box.contains(e.target as Node)) return;
-    document.removeEventListener('mousedown', outside, true);
-    const body = input.value.trim();
-    const p = path();
-    const current = view.state.field(bubbleField).composer ?? range;
-    if (written() && p !== undefined && !input.disabled) void deps.saveDraft(p, current, body);
-    // The click goes where it was aimed: the box only goes away.
-    view.dispatch({ effects: openComposer.of(null) });
-  };
-  requestAnimationFrame(() => document.addEventListener('mousedown', outside, true));
-  // The tooltip is added after this returns.
-  requestAnimationFrame(() => {
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  });
+  if (range.above) box.classList.add('is-over-media');
   return box;
 }
 

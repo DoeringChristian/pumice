@@ -26,19 +26,24 @@ import {
   basename,
   dirname,
   parseWikiLinkContent,
+  type DrawingPlace,
   type DocumentHandle,
   type ViewContext,
   type ViewInstance,
   type ViewState,
 } from '@pumice/api';
+import { createIcon } from '@pumice/ui';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import * as Y from 'yjs';
 import { ORIGIN_DRAWING_LOAD, elementsMap, readDrawing, wins } from './codec';
+import { DrawingComments } from './drawing-comments';
 import type { DrawingElement } from './format';
 import type { DrawingServices } from './services';
 
 const ORIGIN_VIEW = 'pumice:excalidraw-view';
+
+const commentIcon = createIcon('message-square-plus', 18).outerHTML;
 
 // LaTeX/AsciiMath text (the fork's `math` subtype, docs/plan/09): registered up front so
 // exports and embeds render math even without an open editor.
@@ -198,19 +203,36 @@ export class ExcalidrawView implements ViewInstance {
   private readonly savedFiles = new Set<string>();
   private unobserve: (() => void) | undefined;
   private disposed = false;
+  private comments: DrawingComments | undefined;
+  /** A place commented on to show once the drawing is there (from the comments panel). */
+  private placeToShow: DrawingPlace | undefined;
+
+  /** When this view was last clicked or focused: of two views of one drawing, the one in use. */
+  lastUsed = 0;
 
   constructor(
     private readonly ctx: ViewContext,
     private readonly services: DrawingServices,
   ) {
     ctx.container.classList.add('pm-excalidraw-view');
+    const used = () => (this.lastUsed = performance.now());
+    ctx.container.addEventListener('pointerdown', used, true);
+    ctx.container.addEventListener('focusin', used, true);
+  }
+
+  /** Whether the view is on screen (not in a tab behind another). */
+  get visible(): boolean {
+    return this.ctx.container.offsetParent !== null;
   }
 
   async setState(state: ViewState): Promise<void> {
+    const place = state.commentPlace as DrawingPlace | undefined;
     if (!state.path || state.path === this.handle?.path) {
       if (typeof state.subpath === 'string') this.revealElement(state.subpath);
+      if (place) this.showPlace(place);
       return;
     }
+    this.placeToShow = place;
     const handle = await this.services.documents.open(state.path);
     if (this.disposed) {
       handle.dispose();
@@ -241,6 +263,16 @@ export class ExcalidrawView implements ViewInstance {
     this.release();
   }
 
+  /** Comments on the selection, or switches the comment tool on (to mark an area). */
+  addComment(): void {
+    this.comments?.addComment();
+  }
+
+  private showPlace(place: DrawingPlace): void {
+    if (this.api && this.comments) this.comments.reveal(place);
+    else this.placeToShow = place;
+  }
+
   /** Exports the current drawing next to the file. */
   async export(kind: 'svg' | 'png'): Promise<string | undefined> {
     const api = this.api;
@@ -267,6 +299,8 @@ export class ExcalidrawView implements ViewInstance {
   }
 
   private release(): void {
+    this.comments?.dispose();
+    this.comments = undefined;
     this.unobserve?.();
     this.unobserve = undefined;
     this.root?.unmount();
@@ -296,6 +330,36 @@ export class ExcalidrawView implements ViewInstance {
     container.className = 'pm-excalidraw-host';
     this.ctx.container.replaceChildren(container);
     this.root = createRoot(container);
+    const commenting = this.services.comments?.();
+    const comments = commenting
+      ? new DrawingComments(this.ctx.container, {
+          api: () => this.api,
+          path: () => this.handle?.path,
+          comments: commenting.api,
+          ui: commenting.ui,
+        })
+      : undefined;
+    this.comments = comments;
+    /** The comment tool, beside the drawing's own buttons at the top right. */
+    const CommentTool = () => {
+      const [on, setOn] = useState(comments?.isMarking ?? false);
+      useEffect(() => {
+        const sub = comments?.onDidChangeMarking(setOn);
+        return () => sub?.dispose();
+      }, []);
+      if (!comments) return null;
+      return (
+        <button
+          type="button"
+          className={`pm-drawing-comment-tool${on ? ' is-on' : ''}`}
+          title="Comment (⌘/Ctrl+Alt+M): on what is selected, or drag over an area"
+          aria-label="Comment"
+          aria-pressed={on}
+          onClick={() => comments.addComment()}
+          dangerouslySetInnerHTML={{ __html: commentIcon }}
+        />
+      );
+    };
 
     const View = () => {
       const theme = useTheme();
@@ -322,8 +386,17 @@ export class ExcalidrawView implements ViewInstance {
             if (container.offsetParent !== null && !container.contains(document.activeElement))
               setTimeout(() => this.focus(), 0);
             if (subpath) setTimeout(() => this.revealElement(subpath), 50);
+            const place = this.placeToShow;
+            this.placeToShow = undefined;
+            if (place) setTimeout(() => this.showPlace(place), 50);
+            comments?.layout();
           }}
-          onChange={(els, appState, binaryFiles) => this.onChange(els, appState, binaryFiles)}
+          onChange={(els, appState, binaryFiles) => {
+            this.onChange(els, appState, binaryFiles);
+            comments?.layout();
+          }}
+          onScrollChange={() => comments?.layout()}
+          renderTopRightUI={() => <CommentTool />}
           onLinkOpen={(element, event) => {
             const link = element.link ?? '';
             const m = /^\[\[([^\]]+)\]\]$/.exec(link.trim());

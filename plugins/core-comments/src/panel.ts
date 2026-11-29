@@ -44,10 +44,21 @@ export interface PanelDeps {
 /** Shared state between the commands and the panel. */
 export class PanelState {
   draft: Draft | undefined;
-  focusThread: string | undefined;
   showResolved = false;
+  private focused: string | undefined;
   private readonly changed = new Emitter<void>();
   readonly onDidChange = this.changed.event;
+  private readonly focusChanged = new Emitter<string | undefined>();
+  /** The thread selected in the panel changed (a drawing shows which one it is). */
+  readonly onDidFocusThread = this.focusChanged.event;
+  get focusThread(): string | undefined {
+    return this.focused;
+  }
+  set focusThread(id: string | undefined) {
+    if (id === this.focused) return;
+    this.focused = id;
+    this.focusChanged.fire(id);
+  }
   fire() {
     this.changed.fire();
   }
@@ -159,6 +170,12 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
 
   const reveal = (path: VaultPath, t: LocatedThread) => {
     state.focusThread = t.id;
+    // In a drawing: the drawing, at what the comment is on.
+    if (t.anchor.drawing) {
+      void workspace.openFile(path, { state: { commentPlace: t.anchor.drawing } });
+      void render();
+      return;
+    }
     const view = deps.editorFor(path);
     if (view && t.range) {
       view.dispatch({
@@ -186,18 +203,24 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
 
   const threadCard = (path: VaultPath, t: LocatedThread): HTMLElement => {
     const focused = state.focusThread === t.id;
+    const place = t.anchor.drawing;
     const card = h('article', {
-      class: `pm-comment-thread${focused ? ' is-focused' : ''}${t.resolved ? ' is-resolved' : ''}${t.range ? '' : ' is-detached'}`,
+      class: `pm-comment-thread${focused ? ' is-focused' : ''}${t.resolved ? ' is-resolved' : ''}${t.range || place ? '' : ' is-detached'}`,
       dataset: { thread: t.id },
     });
+    const shown = place ? place.label : t.anchor.exact;
     const quote = h(
       'button',
       {
         class: 'pm-comment-quote',
-        title: t.range ? 'Show in note' : 'The text was deleted: show where it was',
+        title: place
+          ? 'Show in the drawing'
+          : t.range
+            ? 'Show in note'
+            : 'The text was deleted: show where it was',
         onclick: () => reveal(path, t),
       },
-      t.anchor.exact.trim() ? t.anchor.exact.replace(/\s+/g, ' ').slice(0, 160) : '(not recorded)',
+      shown.trim() ? shown.replace(/\s+/g, ' ').slice(0, 160) : '(not recorded)',
     );
     const header = h(
       'div',
@@ -379,7 +402,8 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
   const render = async () => {
     const gen = ++generation;
     const path = workspace.activeFile;
-    if (!path || !path.toLowerCase().endsWith('.md')) {
+    const drawing = !!path && /\.excalidraw(\.md)?$/i.test(path);
+    if (!path || !(drawing || path.toLowerCase().endsWith('.md'))) {
       body.replaceChildren(h('div', { class: 'pm-panel-empty' }, 'No note open.'));
       return;
     }
@@ -415,8 +439,9 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
       );
     }
     const visible = threads.filter((t) => state.showResolved || !t.resolved);
-    for (const t of visible.filter((x) => x.range)) children.push(threadCard(path, t));
-    const detached = visible.filter((x) => !x.range);
+    for (const t of visible.filter((x) => x.range || x.anchor.drawing))
+      children.push(threadCard(path, t));
+    const detached = visible.filter((x) => !x.range && !x.anchor.drawing);
     if (detached.length) {
       children.push(h('div', { class: 'pm-panel-section-title' }, 'Text was deleted'));
       for (const t of detached) children.push(threadCard(path, t));
@@ -429,7 +454,9 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
           { class: 'pm-panel-empty' },
           resolved
             ? `No open comments (${resolved} resolved).`
-            : 'No comments. Select text and click the comment button next to it (or press ⌘/Ctrl+Alt+M).',
+            : drawing
+              ? 'No comments. Select something in the drawing and press ⌘/Ctrl+Alt+M, or mark an area with the comment tool.'
+              : 'No comments. Select text and click the comment button next to it (or press ⌘/Ctrl+Alt+M).',
         ),
       );
     }

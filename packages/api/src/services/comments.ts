@@ -8,6 +8,21 @@ export interface CommentAnchor {
   prefix: string;
   suffix: string;
   start: number;
+  /** In a drawing: what the comment is on, instead of text (`exact` is empty then). */
+  drawing?: DrawingPlace;
+}
+
+/** What a comment in a drawing is on: some of its elements, or an area of it. */
+export interface DrawingPlace {
+  /** Ids of the elements commented on; none for an area. */
+  elements: string[];
+  /** In drawing coordinates: the area, or the box around the elements when commented on. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** What is there, in a few words (the texts of the elements), to show with the thread. */
+  label: string;
 }
 
 export interface CommentEntry {
@@ -43,6 +58,14 @@ export interface CommentsApi {
     body: string,
     author?: string,
   ): Promise<CommentThread>;
+  /** Starts a thread on a place in a drawing. */
+  addDrawingThread(
+    path: VaultPath,
+    place: DrawingPlace,
+    body: string,
+    author?: string,
+    opts?: { draft?: boolean },
+  ): Promise<CommentThread>;
   reply(path: VaultPath, threadId: string, body: string, author?: string): Promise<CommentEntry>;
   editComment(path: VaultPath, threadId: string, commentId: string, body: string): Promise<void>;
   deleteComment(path: VaultPath, threadId: string, commentId: string): Promise<void>;
@@ -70,3 +93,25 @@ export function agentMention(
 }
 
 export const Comments = defineService<CommentsApi>('core.comments');
+
+/** The comment box and the panel, for views other than the note editor (drawings). */
+export interface CommentsUiApi {
+  /**
+   * Opens the comment box at a point of the window (client coordinates) for a place in a
+   * drawing (closing one that is open). `onClose` is called once when it goes away, sent or
+   * not; `close()` takes it away, keeping what was written as a draft.
+   */
+  composeOnDrawing(
+    path: VaultPath,
+    place: DrawingPlace,
+    at: { x: number; y: number },
+    opts?: { onClose?(): void },
+  ): { close(): void };
+  /** Shows a thread in the comments panel, selected. */
+  showThread(path: VaultPath, threadId: string): void;
+  /** The thread selected in the comments panel. */
+  focusedThread(): string | undefined;
+  readonly onDidFocusThread: Event<string | undefined>;
+}
+
+export const CommentsUi = defineService<CommentsUiApi>('core.comments.ui');

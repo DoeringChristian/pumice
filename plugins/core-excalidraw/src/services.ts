@@ -1,4 +1,6 @@
 import type {
+  CommentsApi,
+  CommentsUiApi,
   DocumentsApi,
   MetadataIndexApi,
   VaultApi,
@@ -21,4 +23,6 @@ export interface DrawingServices {
   openExternal(url: string): void;
   /** A free path for an image pasted into the drawing at `source` (default: next to it). */
   attachmentPath?(source: VaultPath, name: string, extension: string): VaultPath;
+  /** Comments, where the app has them. */
+  comments?(): { api: CommentsApi; ui: CommentsUiApi } | undefined;
 }

@@ -1,5 +1,6 @@
 import {
   Comments,
+  CommentsUi,
   Documents,
   Editor,
   Vault,
@@ -10,6 +11,7 @@ import {
   Agents,
   agentMention,
   definePlugin,
+  type DrawingPlace,
   type LocatedThread,
   type PluginModule,
   type VaultPath,
@@ -18,6 +20,7 @@ import { h, settingItem, textInput, toggle } from '@pumice/ui';
 import '@pumice/ui/panel.css';
 import manifestJson from '../manifest.json';
 import { commentBubble, openComposer } from './bubble';
+import { commentBox } from './comment-box';
 import { commentEditorExtension, setActiveThread } from './editor-ext';
 import { PanelState, renderPanel } from './panel';
 import { COMMENTS_DIR, CommentStore } from './store';
@@ -171,6 +174,76 @@ export const plugin = definePlugin({
         ),
       ),
     );
+
+    /** The comment box, floating at a point of the window: for a place in a drawing. */
+    let floating: { dismiss(keepDraft: boolean): void } | undefined;
+    const composeOnDrawing = (
+      path: VaultPath,
+      place: DrawingPlace,
+      at: { x: number; y: number },
+      opts: { onClose?(): void } = {},
+    ) => {
+      // One box at a time: one that is open goes, what it has keeps as a draft.
+      floating?.dismiss(true);
+      const returnTo = document.activeElement as HTMLElement | null;
+      let fits: ResizeObserver | undefined;
+      const box = commentBox({
+        agentAvailable,
+        mentions,
+        defaultAgent,
+        recipient: (body) => recipient(path, {}, body),
+        submit: async (body) => {
+          const thread = await store.addDrawingThread(path, place, body, author());
+          state.focusThread = thread.id;
+          state.fire();
+          void showPanel();
+          maybeAskAgent(path, thread.id, body);
+        },
+        saveDraft: (body) =>
+          void store
+            .addDrawingThread(path, place, body, author(), { draft: true })
+            .then((thread) => {
+              state.focusThread = thread.id;
+              state.fire();
+              workspace.notify('Kept as a draft comment (not sent).', { timeout: 2500 });
+            }),
+        // Called once, however the box goes away.
+        close: (refocus) => {
+          fits?.disconnect();
+          window.removeEventListener('resize', place_);
+          box.remove();
+          if (floating === box) floating = undefined;
+          opts.onClose?.();
+          if (refocus) returnTo?.focus();
+        },
+      });
+      box.classList.add('is-floating');
+      // Beside the point, inside the window (also as the box grows with what is written).
+      const place_ = () => {
+        const width = box.offsetWidth || 320;
+        const height = box.offsetHeight || 160;
+        box.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - width - 8))}px`;
+        box.style.top = `${Math.max(8, Math.min(at.y, window.innerHeight - height - 8))}px`;
+      };
+      document.body.append(box);
+      place_();
+      fits = new ResizeObserver(place_);
+      fits.observe(box);
+      window.addEventListener('resize', place_);
+      floating = box;
+      return { close: () => box.dismiss(true) };
+    };
+    ctx.register(() => floating?.dismiss(true));
+    ctx.provide(CommentsUi, {
+      composeOnDrawing,
+      showThread: (_path, threadId) => {
+        state.focusThread = threadId;
+        state.fire();
+        void showPanel();
+      },
+      focusedThread: () => state.focusThread,
+      onDidFocusThread: state.onDidFocusThread,
+    });
 
     ctx.register(
       editor.registerExtension((ectx) =>

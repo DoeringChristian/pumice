@@ -65,3 +65,74 @@
 .pm-excalidraw-view textarea.excalidraw-wysiwyg {
   background-color: var(--pm-drawing-bg, var(--bg));
 }
+/* Comments: markers over the drawing, the area a comment is on, the comment tool. */
+.pm-drawing-comments {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  /* Clipped, and never scrolled (focus on a marker out of sight would shift them all). */
+  overflow: clip;
+}
+.pm-drawing-comments.is-marking {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.pm-drawing-comment-pin {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  /* Standing on its tail (the square corner), up and to the right of the point. */
+  transform: translateY(-100%);
+  border: 1px solid color-mix(in srgb, var(--highlight) 100%, var(--text) 15%);
+  border-radius: 13px 13px 13px 3px;
+  background: var(--highlight);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font: 600 11px var(--font-ui);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.pm-drawing-comment-pin:hover,
+.pm-drawing-comment-pin.is-focused {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+}
+.pm-drawing-comment-pin.is-gone,
+.pm-drawing-comment-pin.is-resolved {
+  opacity: 0.55;
+}
+.pm-drawing-comment-area {
+  position: absolute;
+  border: 2px dashed var(--accent);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.pm-drawing-comment-area.is-pending {
+  background: color-mix(in srgb, var(--highlight) 25%, transparent);
+}
+.pm-drawing-comment-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--lg-button-size, 2.25rem);
+  height: var(--lg-button-size, 2.25rem);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--border-radius-lg, 8px);
+  background: var(--island-bg-color);
+  box-shadow: var(--shadow-island);
+  color: var(--icon-fill-color, var(--text));
+  cursor: pointer;
+}
+.pm-drawing-comment-tool:hover {
+  background: var(--button-hover-bg, var(--island-bg-color));
+}
+.pm-drawing-comment-tool.is-on {
+  border-color: var(--color-primary, var(--accent));
+  background: var(--color-primary-light, var(--accent-soft));
+}

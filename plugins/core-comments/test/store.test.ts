@@ -74,3 +74,60 @@ describe('deleting comments', () => {
     expect((await store.threads('note.md')).map((t) => t.comments[0]!.body)).toEqual(['a', 'b']);
   });
 });
+
+describe('comments in a drawing', () => {
+  const place = (y: number, x = 0) => ({
+    elements: ['box'],
+    x,
+    y,
+    width: 100,
+    height: 40,
+    label: 'box “Client”',
+  });
+
+  it('keeps where in the drawing a thread is, and no text', async () => {
+    const { store, files } = setup();
+    const t = await store.addDrawingThread('note.md', place(10), '@agent bigger', 'Me');
+    const [saved] = JSON.parse(files['.pumice/comments/note.md.json']!).threads;
+    expect(saved.anchor).toEqual({
+      exact: '',
+      prefix: '',
+      suffix: '',
+      start: 0,
+      drawing: place(10),
+    });
+    const [located] = await store.threads('note.md');
+    expect(located!.id).toBe(t.id);
+    expect(located!.range).toBeNull();
+    expect(located!.anchor.drawing!.label).toBe('box “Client”');
+  });
+
+  it('lists them from the top down, before comments on text', async () => {
+    const { store } = setup();
+    await store.addThread('note.md', { from: 0, to: 5 }, 'on text');
+    await store.addDrawingThread('note.md', place(200), 'lower');
+    await store.addDrawingThread('note.md', place(10, 50), 'upper right');
+    await store.addDrawingThread('note.md', place(10), 'upper left');
+    expect((await store.threads('note.md')).map((t) => t.comments[0]!.body)).toEqual([
+      'upper left',
+      'upper right',
+      'lower',
+      'on text',
+    ]);
+  });
+
+  it('leaves them alone when the ranges of text comments are saved', async () => {
+    const { store } = setup();
+    const t = await store.addDrawingThread('note.md', place(10), 'drawn');
+    await store.updateRanges('note.md', new Map(), 'Hello world, this is a note.');
+    const [after] = await store.threads('note.md');
+    expect(after!.id).toBe(t.id);
+    expect(after!.anchor.drawing).toEqual(place(10));
+  });
+
+  it('keeps a draft as a draft', async () => {
+    const { store } = setup();
+    await store.addDrawingThread('note.md', place(10), 'later', 'Me', { draft: true });
+    expect((await store.threads('note.md'))[0]!.comments[0]!.draft).toBe(true);
+  });
+});

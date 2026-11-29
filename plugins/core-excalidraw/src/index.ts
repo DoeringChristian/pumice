@@ -1,4 +1,6 @@
 import {
+  Comments,
+  CommentsUi,
   Documents,
   Drawings,
   Editor,
@@ -127,6 +129,11 @@ export const plugin = definePlugin({
       openExternal(url) {
         void ctx.tryUse(ShellService)?.openExternal(url);
       },
+      comments() {
+        const api = ctx.tryUse(Comments);
+        const ui = ctx.tryUse(CommentsUi);
+        return api && ui ? { api, ui } : undefined;
+      },
     };
 
     ctx.register(documents.registerCodec(excalidrawCodec()));
@@ -226,7 +233,11 @@ export const plugin = definePlugin({
       );
     }
 
-    const activeDrawing = () => [...views].find((v) => v.getState().path === workspace.activeFile);
+    /** The drawing in use: of the views of the active file on screen, the one used last. */
+    const activeDrawing = () =>
+      [...views]
+        .filter((v) => v.getState().path === workspace.activeFile)
+        .sort((a, b) => Number(b.visible) - Number(a.visible) || b.lastUsed - a.lastUsed)[0];
 
     ctx.register(
       workspace.registerRibbonAction({
@@ -306,6 +317,15 @@ export const plugin = definePlugin({
         }),
       );
     }
+    // The same command and keys as in a note; here on what is selected, or on an area.
+    ctx.commands.register({
+      id: 'excalidraw.add-comment',
+      title: 'Add comment',
+      category: 'Comments',
+      hotkeys: ['Mod+Alt+M'],
+      when: () => !!activeDrawing() && !!services.comments?.(),
+      run: () => activeDrawing()?.addComment(),
+    });
     for (const kind of ['svg', 'png'] as const) {
       ctx.commands.register({
         id: `excalidraw.export-${kind}`,

@@ -171,7 +171,8 @@
   color: var(--accent);
   border-color: var(--accent);
 }
-.cm-editor .cm-tooltip.pm-comment-popover {
+.cm-editor .cm-tooltip.pm-comment-popover,
+.pm-comment-popover.is-floating {
   width: 320px;
   margin-top: 6px;
   border: 1px solid var(--border);
@@ -185,7 +186,8 @@
   white-space: normal;
   overflow: hidden;
 }
-.cm-editor .cm-tooltip.pm-comment-popover:focus-within {
+.cm-editor .cm-tooltip.pm-comment-popover:focus-within,
+.pm-comment-popover.is-floating:focus-within {
   border-color: var(--accent);
 }
 /* The text field is the box itself: no frame of its own. */
@@ -340,4 +342,10 @@
    top right corner), not beside the picture. */
 .cm-editor .cm-tooltip.pm-comment-popover.is-over-media {
   transform: translateX(min(0px, calc(-100% + 34px)));
+}
+/* The comment box for a place in a drawing: over the drawing, beside the place. */
+.pm-comment-popover.is-floating {
+  position: fixed;
+  z-index: 50;
+  margin-top: 0;
 }
