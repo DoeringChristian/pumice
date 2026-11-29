@@ -3,6 +3,7 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { changeMarks, type ChangeTracker } from './changes';
 import { sectionFolding } from './folding';
 import { listEditing } from './lists';
+import { quoteEditing } from './quotes';
 import { texHighlighting } from './tex';
 import {
   commonmarkLanguage,
@@ -52,7 +53,14 @@ import { createIcon } from '@pumice/ui';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
 import { completionExtension } from './completion';
-import { revealItem, lineField, livePreview, previewDeps, sourceModeStyling } from './live-preview';
+import {
+  revealCentred,
+  revealItem,
+  lineField,
+  livePreview,
+  previewDeps,
+  sourceModeStyling,
+} from './live-preview';
 
 export const highlightStyle = HighlightStyle.define([
   { tag: tags.heading, fontWeight: '650' },
@@ -370,10 +378,8 @@ export class MarkdownView implements ViewInstance {
 
   revealOffset(offset: number): void {
     const pos = Math.max(0, Math.min(offset, this.editor.state.doc.length));
-    this.editor.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y: 'center' }),
-    });
+    this.editor.dispatch({ selection: { anchor: pos } });
+    revealCentred(this.editor, pos);
     this.editor.focus();
   }
 
@@ -458,11 +464,10 @@ export class MarkdownView implements ViewInstance {
       return;
     }
     if (!target) return;
+    // In the middle, as everything a reference goes to.
     const pos = Math.min(target.from, this.editor.state.doc.length);
-    this.editor.dispatch({
-      selection: { anchor: pos },
-      effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 40 }),
-    });
+    this.editor.dispatch({ selection: { anchor: pos } });
+    revealCentred(this.editor, pos);
   }
 
   focus(): void {
@@ -673,6 +678,8 @@ export class MarkdownView implements ViewInstance {
         closeBrackets(),
         completionExtension({ closeLeft: () => this.shared.closeLeft() }),
         sectionFolding(),
+        // (Before the lists': a quote in a list item is edited as a quote.)
+        quoteEditing(),
         listEditing(),
         texHighlighting,
         findAndReplace(),

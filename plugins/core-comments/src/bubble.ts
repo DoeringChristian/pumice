@@ -51,14 +51,19 @@ const setDragging = StateEffect.define<boolean>();
 
 interface BubbleState {
   composer: ComposerRange | null;
+  /**
+   * Stands for this opening of the box: its range moves with the text, the box stays (the
+   * editor keeps a tooltip whose `create` is the same, and makes a new, empty one otherwise).
+   */
+  opened: object | null;
   /** A mouse selection is in progress: the button waits until it ends. */
   dragging: boolean;
 }
 
 const bubbleField = StateField.define<BubbleState>({
-  create: () => ({ composer: null, dragging: false }),
+  create: () => ({ composer: null, opened: null, dragging: false }),
   update(value, tr) {
-    let { composer, dragging } = value;
+    let { composer, opened, dragging } = value;
     if (composer && tr.docChanged) {
       composer = {
         ...composer,
@@ -68,12 +73,16 @@ const bubbleField = StateField.define<BubbleState>({
       if (composer.to < composer.from) composer = null;
     }
     for (const e of tr.effects) {
-      if (e.is(openComposer)) composer = e.value;
+      if (e.is(openComposer)) {
+        composer = e.value;
+        opened = e.value ? {} : null;
+      }
       if (e.is(setDragging)) dragging = e.value;
     }
-    return composer === value.composer && dragging === value.dragging
+    if (!composer) opened = null;
+    return composer === value.composer && dragging === value.dragging && opened === value.opened
       ? value
-      : { composer, dragging };
+      : { composer, opened, dragging };
   },
 });
 
@@ -223,13 +232,21 @@ function composerDom(
   return box;
 }
 
+const creates = new WeakMap<object, Tooltip['create']>();
+/** The same `create` for as long as the box is open. */
+function createFor(opened: object, create: Tooltip['create']): Tooltip['create'] {
+  let known = creates.get(opened);
+  if (!known) creates.set(opened, (known = create));
+  return known;
+}
+
 function tooltips(
   state: EditorState,
   deps: BubbleDeps,
   path: () => VaultPath | undefined,
 ): readonly Tooltip[] {
-  const { composer, dragging } = state.field(bubbleField);
-  if (composer) {
+  const { composer, opened, dragging } = state.field(bubbleField);
+  if (composer && opened) {
     return [
       {
         pos: composer.to,
@@ -237,7 +254,7 @@ function tooltips(
         // (under its end is the far corner of the picture).
         above: !!composer.above,
         arrow: false,
-        create: (view) => ({ dom: composerDom(view, composer, deps, path) }),
+        create: createFor(opened, (view) => ({ dom: composerDom(view, composer, deps, path) })),
       },
     ];
   }

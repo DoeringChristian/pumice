@@ -1,6 +1,6 @@
 import type { ContentBlock, ToolCallContent } from '@agentclientprotocol/sdk';
 import type { MarkdownSyntaxApi, MenuEntry, VaultPath, WorkspaceApi } from '@pumice/api';
-import { linkReferences, localLinks, type PlaceOpener } from './references';
+import { dollarMath, linkReferences, localLinks, type PlaceOpener } from './references';
 import { button, createIcon, h } from '@pumice/ui';
 import { age, type ChatSummary } from './chats';
 import type { AgentChange } from './ledger';
@@ -23,6 +23,8 @@ export interface Attachment {
 export interface AgentPanelDeps {
   workspace: WorkspaceApi;
   syntax: MarkdownSyntaxApi;
+  /** Draws a formula of an answer (as the notes draw them; without it, its TeX shows). */
+  renderMath?(tex: string, display: boolean, container: HTMLElement): void;
   /** Opens what answers refer to. */
   places: PlaceOpener;
   agents(): AgentConfig[];
@@ -241,6 +243,47 @@ export function renderAgentPanel(
     createIcon('plus', 15),
   );
   const transcript = h('div', { class: 'pm-panel-scroll pm-agent-transcript', role: 'log' });
+  const toBottom = h(
+    'button',
+    {
+      class: 'pm-icon-button pm-agent-to-bottom',
+      title: 'To the latest',
+      'aria-label': 'Scroll to the latest',
+      hidden: true,
+    },
+    createIcon('arrow-down', 15),
+  );
+  /**
+   * The chat stays at its latest while the user has not scrolled up from it: through answers
+   * that grow, and what grows in them afterwards (formulas, pictures, details that open).
+   * Scrolling up lets go of it; back at the bottom, sending, or the arrow takes it up again.
+   */
+  let stuck = true;
+  let lastTop = 0;
+  const distance = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
+  const follow = () => {
+    if (stuck) transcript.scrollTop = transcript.scrollHeight;
+    lastTop = transcript.scrollTop;
+    toBottom.hidden = stuck || distance() < 8;
+    grows.disconnect();
+    for (const child of transcript.children) grows.observe(child);
+  };
+  const grows = new ResizeObserver(() => {
+    if (stuck) transcript.scrollTop = transcript.scrollHeight;
+    toBottom.hidden = stuck || distance() < 8;
+  });
+  transcript.addEventListener('scroll', () => {
+    // (What is taken away only ever brings it down to the bottom.)
+    if (distance() < 8) stuck = true;
+    else if (transcript.scrollTop < lastTop - 1) stuck = false;
+    lastTop = transcript.scrollTop;
+    toBottom.hidden = stuck || distance() < 8;
+  });
+  const stick = () => {
+    stuck = true;
+    follow();
+  };
+  toBottom.addEventListener('click', stick);
   const queueEl = h('div', { class: 'pm-agent-queue', hidden: true });
   const chips = h('div', { class: 'pm-agent-chips' });
   const input = h('textarea', {
@@ -274,6 +317,7 @@ export function renderAgentPanel(
     h(
       'div',
       { class: 'pm-agent-composer' },
+      toBottom,
       queueEl,
       chips,
       input,
@@ -709,6 +753,7 @@ export function renderAgentPanel(
     renderChips();
     // While the agent is busy the message waits its turn.
     manager.send(chat!, item, interrupt);
+    stick();
     renderQueue();
   };
   /** `/new`, `/rename`, `/fork`, `/close`, `/delete`. False if it could not be done. */
@@ -962,10 +1007,16 @@ export function renderAgentPanel(
         );
       case 'agent': {
         const el = h('div', { class: 'pm-agent-msg is-agent pm-rendered' });
-        const tree = deps.syntax.parse(it.text);
+        const tree = deps.syntax.parse(dollarMath(it.text));
         localLinks(tree);
         el.innerHTML = deps.syntax.renderHtml(tree);
         linkReferences(el, deps.places);
+        for (const math of el.querySelectorAll<HTMLElement>('.pm-math')) {
+          const tex = math.dataset.tex ?? '';
+          const display = math.classList.contains('is-display');
+          if (deps.renderMath) deps.renderMath(tex, display, math);
+          else math.textContent = display ? `$$${tex}$$` : `$${tex}$`;
+        }
         return el;
       }
       case 'thought':
@@ -1058,7 +1109,6 @@ export function renderAgentPanel(
   };
 
   const render = () => {
-    const atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     const config = session?.config ?? deps.agents().find((a) => a.id === deps.currentAgent());
     status.textContent = session
       ? {
@@ -1129,7 +1179,7 @@ export function renderAgentPanel(
         );
       }
     }
-    if (atBottom) transcript.scrollTop = transcript.scrollHeight;
+    follow();
   };
 
   const onState = () => {
@@ -1166,6 +1216,7 @@ export function renderAgentPanel(
     dispose() {
       state.listeners.delete(onState);
       activeSub.dispose();
+      grows.disconnect();
       sub?.dispose();
       listSub.dispose();
       closeList();

@@ -947,6 +947,11 @@ input.cm-pm-caption-id.is-editing {
   background: var(--accent);
   animation: cm-pm-caret-blink 1.2s steps(1) infinite;
 }
+/* The editor's own, drawn where it measures the position (behind the picture), would be a
+   second one. */
+.cm-editor.cm-focused:has(.cm-pm-caption.is-begun) .cm-cursorLayer {
+  visibility: hidden;
+}
 @media (prefers-reduced-motion: reduce) {
   .cm-focused .cm-pm-caption.is-begun::after {
     animation: none;

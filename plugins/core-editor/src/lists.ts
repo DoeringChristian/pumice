@@ -4,7 +4,7 @@ import { ViewPlugin, keymap, type EditorView, type ViewUpdate } from '@codemirro
 
 /** Editing lists: a new line within an item, and selections that take the first marker along. */
 
-const MARKER = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/;
+export const MARKER = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/;
 
 /**
  * The indentation that continues a list item on a new line: up to where the item's text
@@ -51,7 +51,8 @@ function inList(state: EditorState, pos: number): boolean {
 /** Shift+Enter in a list item: a new line in the same item, not a new item. */
 const newlineInItem = (view: EditorView) => {
   const { state } = view;
-  if (state.readOnly) return false;
+  // (With several cursors the usual command, which serves them all.)
+  if (state.readOnly || state.selection.ranges.length > 1) return false;
   const sel = state.selection.main;
   if (!inList(state, sel.from)) return false;
   // The line the item starts on, or the continuation line the cursor is on.
@@ -92,7 +93,8 @@ export function nextItemPrefix(itemLine: string): string | undefined {
 const newItemAfterContinuation = (view: EditorView) => {
   const { state } = view;
   const sel = state.selection.main;
-  if (state.readOnly || !sel.empty || !inList(state, sel.head)) return false;
+  if (state.readOnly || state.selection.ranges.length > 1) return false;
+  if (!sel.empty || !inList(state, sel.head)) return false;
   const line = state.doc.lineAt(sel.head);
   // On the item's own line the usual Enter does it.
   if (MARKER.test(line.text) || !/^[ \t]+\S/.test(line.text)) return false;

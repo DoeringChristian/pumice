@@ -20,6 +20,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import {
+  completedReference,
   editorCompletions,
   parseWikiLinkContent,
   revealChanged,
@@ -280,9 +281,15 @@ function linkCompletion(deps: LinkEditorDeps, ctx: EditorExtensionContext): Exte
       boost: -i / 100,
       apply: (view: EditorView, _c: Completion, from: number) => {
         const text = s.insert({ embed, inTable });
+        // (An embed is a block of its own: nothing is written on behind it.)
+        const { insert, effects } =
+          embed || !text.endsWith(']]')
+            ? { insert: text, effects: [] }
+            : completedReference(view.state, text, to);
         view.dispatch({
-          changes: { from: from - (embed ? 3 : 2), to, insert: text },
-          selection: { anchor: from - (embed ? 3 : 2) + text.length },
+          changes: { from: from - (embed ? 3 : 2), to, insert },
+          selection: { anchor: from - (embed ? 3 : 2) + insert.length },
+          effects,
           userEvent: 'input.complete',
         });
       },

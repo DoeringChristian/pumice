@@ -10,7 +10,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
 import { EditorState, Prec, type Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
-import { editorCompletions } from '@pumice/api';
+import { editorCompletions, referenceSpacing } from '@pumice/api';
 import { formulaSource, previewDeps } from './live-preview';
 
 /**
@@ -401,6 +401,7 @@ export function completionExtension(opts: { closeLeft?: () => boolean } = {}): E
       // Behind the name and what is said about it.
       addToOptions: [{ render: texPicture, position: 90 }],
     }),
+    referenceSpacing,
     editorCompletions.of(fenceSource),
     editorCompletions.of(mathSource),
     closeBlockOnEnter,

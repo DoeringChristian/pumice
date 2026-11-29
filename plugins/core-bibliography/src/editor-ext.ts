@@ -17,6 +17,7 @@ import {
 } from '@codemirror/view';
 import {
   citedKeys,
+  completedReference,
   editorCompletions,
   referenceLine,
   revealChanged,
@@ -215,7 +216,7 @@ export function bibliographyExtension(deps: BibEditorDeps, ctx: EditorExtensionC
             (li) => li.dataset.key === key,
           );
           if (!item) return tries > 1 ? void show(tries - 1) : undefined;
-          item.scrollIntoView({ block: 'nearest' });
+          item.scrollIntoView({ block: 'center' });
           item.classList.remove('pm-flash');
           void item.offsetWidth;
           item.classList.add('pm-flash');
@@ -247,12 +248,11 @@ export function bibliographyExtension(deps: BibEditorDeps, ctx: EditorExtensionC
         detail: `${who}${entry.year ? ` ${entry.year}` : ''}${entry.title ? ` · ${entry.title}` : ''}`,
         boost: starts ? 20 : 0,
         apply: (view: EditorView, _c: Completion, from: number, to: number) => {
-          // A space behind it, to go on writing (not before what closes a bracket).
-          const next = view.state.doc.sliceString(to, to + 1);
-          const text = `@${entry.key}${/[ \t.,;:!?)\]}]/.test(next) ? '' : ' '}`;
+          const { insert, effects } = completedReference(view.state, `@${entry.key}`, to);
           view.dispatch({
-            changes: { from, to, insert: text },
-            selection: { anchor: from + text.length },
+            changes: { from, to, insert },
+            selection: { anchor: from + insert.length },
+            effects,
             userEvent: 'input.complete',
           });
         },

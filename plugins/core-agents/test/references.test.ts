@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { localLinks, offsetOf, parsePlace, placesIn } from '../src/references';
+import { dollarMath, localLinks, offsetOf, parsePlace, placesIn } from '../src/references';
 
 describe('places an agent refers to', () => {
   it('reads paths, lines and headings', () => {
@@ -40,5 +40,18 @@ describe('places an agent refers to', () => {
     expect(link('Plan.md:12')).toBe('./Plan.md:12');
     expect(link('file:///v/Plan.md')).toBe('/v/Plan.md');
     expect(link('https://example.org:80')).toBe('https://example.org:80');
+  });
+});
+
+describe('formulas in answers', () => {
+  it('writes \\(…\\) and \\[…\\] as the notes do, but not in code', () => {
+    expect(dollarMath('Euler: \\( e^{i\\pi}+1=0 \\), so')).toBe('Euler: $e^{i\\pi}+1=0$, so');
+    expect(dollarMath('\\[\n\\int_0^1 x\\,dx = \\tfrac12\n\\]')).toBe(
+      '$$\n\\int_0^1 x\\,dx = \\tfrac12\n$$',
+    );
+    expect(dollarMath('Already $a^2$ and $$b$$.')).toBe('Already $a^2$ and $$b$$.');
+    expect(dollarMath('Code `\\(x\\)` and\n```tex\n\\[y\\]\n```\nthen \\(z\\)')).toBe(
+      'Code `\\(x\\)` and\n```tex\n\\[y\\]\n```\nthen $z$',
+    );
   });
 });

@@ -623,3 +623,20 @@
   border-radius: var(--radius-m);
   background: #ffffff;
 }
+
+/* Back to the latest, over the composer while the chat is scrolled up. */
+.pm-agent-composer .pm-agent-to-bottom {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.pm-agent-composer .pm-agent-to-bottom[hidden] {
+  display: none;
+}

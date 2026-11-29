@@ -801,14 +801,23 @@ function holdCentred(view: EditorView, pos: number, ms = 1500): void {
 }
 
 /** Goes to a figure, table or equation of the note and shows which it is. */
+/**
+ * Brings `pos` to the middle of the editor, as a click on a reference does, and keeps it there
+ * while what is around it finds its size.
+ */
+export function revealCentred(view: EditorView, pos: number): HTMLElement | undefined {
+  const el = centreAt(view, pos);
+  holdCentred(view, pos);
+  return el;
+}
+
 export function revealItem(view: EditorView, item: NumberedItem): void {
   const line = view.state.doc.line(Math.min(item.line + 1, view.state.doc.lines));
   const pos = line.from + (item.column ?? 0);
   // The cursor goes to a picture (it steps over it); inside a table or a formula it would
   // open it for writing, so those are only brought into view.
   if (item.column !== undefined) view.dispatch({ selection: { anchor: pos }, userEvent: 'select' });
-  const el = centreAt(view, pos);
-  holdCentred(view, pos);
+  const el = revealCentred(view, pos);
   if (!el) return;
   el.classList.remove('pm-flash');
   // (Reading a size starts the animation anew.)

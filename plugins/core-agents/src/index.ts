@@ -8,6 +8,7 @@ import {
   Templates,
   MarkdownSyntax,
   PlatformService,
+  Reader,
   ShellService,
   SettingsUi,
   Vault,
@@ -388,6 +389,9 @@ export const plugin = definePlugin({
             {
               workspace,
               syntax,
+              // (The reader is asked for when an answer is drawn: it starts after this plugin.)
+              renderMath: (tex, display, container) =>
+                void ctx.tryUse(Reader)?.renderMath(tex, display, container),
               places: {
                 resolve: placeOf,
                 open: (path, place, newTab) => void openPlace(path, place, newTab),

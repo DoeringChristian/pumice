@@ -74,6 +74,24 @@ export function localLinks(node: Node): void {
   for (const child of node.children ?? []) localLinks(child);
 }
 
+/**
+ * Formulas written as LaTeX writes them, `\(…\)` and `\[…\]`, as the notes write them: `$…$`
+ * and `$$…$$` (Markdown would read the backslashes as escapes and show brackets). Code is
+ * left as it is.
+ */
+export function dollarMath(text: string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part
+            .replace(/\\\[([\s\S]+?)\\\]/g, (_, tex: string) => `$$${tex}$$`)
+            .replace(/\\\(([\s\S]+?)\\\)/g, (_, tex: string) => `$${tex.trim()}$`),
+    )
+    .join('');
+}
+
 export interface PlaceOpener {
   /** The file of the vault a place is in, if there is one. */
   resolve(place: WrittenPlace): string | undefined;

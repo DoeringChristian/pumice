@@ -8,6 +8,7 @@ import {
 import type { EditorState, Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
 import {
+  completedReference,
   editorCompletions,
   mediaAt,
   figureLabel,
@@ -16,6 +17,7 @@ import {
   labelChange,
   newLabel,
   referableItems,
+  referenceSpacing,
   renameLabelChanges,
   validLabel,
   type DocumentsApi,
@@ -150,14 +152,18 @@ export function insertReference(
   form: 'at' | 'link',
 ): void {
   const { id, change } = labelOf(view.state, item);
-  // Nothing behind it: what follows may well be a full stop.
-  const text = form === 'at' ? `@${id}` : `[[#^${id}]]`;
+  const { insert, effects } = completedReference(
+    view.state,
+    form === 'at' ? `@${id}` : `[[#^${id}]]`,
+    range.to,
+  );
   // The label goes behind the item: before or after the reference.
   const before =
     change && change.from < range.from ? change.insert.length - (change.to - change.from) : 0;
   view.dispatch({
-    changes: [{ ...range, insert: text }, ...(change ? [change] : [])],
-    selection: { anchor: range.from + text.length + before },
+    changes: [{ ...range, insert }, ...(change ? [change] : [])],
+    selection: { anchor: range.from + insert.length + before },
+    effects,
     userEvent: 'input.complete',
   });
 }
@@ -237,15 +243,21 @@ export function captionReferences(note: EditorView): Extension {
     (field, item, range, form) => {
       const { id, change } = labelOf(note.state, item);
       if (change) note.dispatch({ changes: change, userEvent: 'input.reference' });
-      const text = form === 'at' ? `@${id}` : `[[#^${id}]]`;
+      const { insert, effects } = completedReference(
+        field.state,
+        form === 'at' ? `@${id}` : `[[#^${id}]]`,
+        range.to,
+      );
       field.dispatch({
-        changes: { ...range, insert: text },
-        selection: { anchor: range.from + text.length },
+        changes: { ...range, insert },
+        selection: { anchor: range.from + insert.length },
+        effects,
         userEvent: 'input.complete',
       });
     },
   );
   return [
+    referenceSpacing,
     autocompletion({ override: [source], icons: false, activateOnTyping: true }),
     keymap.of(completionKeymap),
   ];
@@ -308,7 +320,8 @@ export function numberedReferences(): Extension {
           const item = itemByNumber(itemsOf(state), name);
           if (!item) continue;
           const label = labelOf(state, item, labels);
-          changes.push({ from: start, to: end, insert: label.id });
+          // (A label that reads like a number, `fig-1`, is a label already.)
+          if (label.id !== name) changes.push({ from: start, to: end, insert: label.id });
           if (label.change) changes.push(label.change);
         }
         if (!waiting) this.dirty = null;

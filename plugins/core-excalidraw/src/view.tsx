@@ -7,8 +7,8 @@ import {
   MainMenu,
   ensureSubtypesLoadedForElements,
   exportScene,
+  layOutSubtypeElements,
   registerMathSubtype,
-  restoreElements,
   useMathSubtype,
 } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
@@ -69,14 +69,15 @@ const exportData = (o: ExportInput) => ({
   files: o.files,
 });
 
-/** SVG of a scene, after loading the subtypes (MathJax) its elements use. */
-/** The elements with their texts laid out again (after the subtypes are loaded). */
+/**
+ * The elements as the drawing view shows them: formulas laid out by the loaded subtype (wrapped
+ * in their shapes, which grow to hold them), not at the size the file saved.
+ */
 const remeasured = (elements: readonly ExcalidrawElement[]): readonly ExcalidrawElement[] =>
-  restoreElements(elements as ExcalidrawElement[], null, { refreshDimensions: true });
+  layOutSubtypeElements(elements);
 
 async function exportToSvg(o: ExportInput): Promise<SVGSVGElement> {
   await ensureSubtypesLoadedForElements(o.elements);
-  // Texts measured as drawn (a formula's own size, which its file may not know), not as saved.
   o = { ...o, elements: remeasured(o.elements) };
   const svg = await exportScene({
     type: 'svg',
@@ -94,7 +95,6 @@ async function exportToSvg(o: ExportInput): Promise<SVGSVGElement> {
 
 async function exportToPng(o: ExportInput): Promise<Blob> {
   await ensureSubtypesLoadedForElements(o.elements);
-  // Texts measured as drawn (a formula's own size, which its file may not know), not as saved.
   o = { ...o, elements: remeasured(o.elements) };
   return exportScene({
     type: 'png',
