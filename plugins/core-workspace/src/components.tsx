@@ -63,6 +63,7 @@ export function WorkspaceRoot({ model, vaultName }: { model: WorkspaceModel; vau
         <Sidebar model={model} side="right" vaultName={vaultName} />
       )}
       <RightToggle model={model} />
+      {!phone && inTitleRow() && <LeftToggle model={model} />}
       <StatusBar model={model} />
       <Overlays model={model} />
       <Notices model={model} />
@@ -161,14 +162,7 @@ function Ribbon({ model }: { model: WorkspaceModel }) {
   if (model.layout === 'phone') return <PhoneBar model={model} />;
   return (
     <nav className="pm-ribbon" aria-label="Ribbon">
-      <button
-        className="pm-icon-button pm-left-toggle"
-        title="Toggle left sidebar"
-        aria-label="Toggle left sidebar"
-        onClick={() => model.toggleSidebar('left')}
-      >
-        <Icon name="panel-left" />
-      </button>
+      {!inTitleRow() && <LeftToggle model={model} />}
       {leftPanels.map((p) => (
         <button
           key={p.id}
@@ -212,6 +206,30 @@ function Ribbon({ model }: { model: WorkspaceModel }) {
         <Icon name="settings" />
       </button>
     </nav>
+  );
+}
+
+/**
+ * On macOS the toggles stand in the window's title bar row, over strips that drag the window.
+ * Electron takes the drag and no-drag areas in the order of the page, the last one winning:
+ * there they come after those strips, and are no-drag themselves.
+ */
+const inTitleRow = () => {
+  const d = document.documentElement.dataset;
+  return d.platform === 'desktop' && d.os === 'macos';
+};
+
+function LeftToggle({ model }: { model: WorkspaceModel }) {
+  return (
+    <button
+      className="pm-icon-button pm-left-toggle"
+      title="Toggle left sidebar"
+      aria-label="Toggle left sidebar"
+      aria-pressed={model.sidebars.left.open}
+      onClick={() => model.toggleSidebar('left')}
+    >
+      <Icon name="panel-left" />
+    </button>
   );
 }
 

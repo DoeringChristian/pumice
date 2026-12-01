@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { continuationIndent, markerStart, nextItemPrefix, renumberLists } from '../src/lists';
+import { markdown } from '@codemirror/lang-markdown';
+import { ensureSyntaxTree } from '@codemirror/language';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import {
+  continuationIndent,
+  deleteListMark,
+  markerStart,
+  nextItemPrefix,
+  renumberLists,
+} from '../src/lists';
 
 describe('lists', () => {
   it('continues an item where its text starts', () => {
@@ -93,5 +102,44 @@ describe('numbered lists stay in order', () => {
 
   it('leaves a list alone whose items all carry the same number', () => {
     expect(fix('1. a\n1. b\n1. c')).toBe('1. a\n1. b\n1. c');
+  });
+});
+
+describe('Backspace behind the marks of an item', () => {
+  const back = (doc: string) => {
+    const head = doc.indexOf('|');
+    const state = EditorState.create({
+      doc: doc.replace('|', ''),
+      selection: EditorSelection.cursor(head),
+      extensions: markdown(),
+    });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    const spec = deleteListMark(state);
+    if (!spec) return null;
+    const next = state.update(spec).state;
+    const d = next.doc.toString();
+    const h = next.selection.main.head;
+    return `${d.slice(0, h)}|${d.slice(h)}`;
+  };
+
+  it('takes a task’s box first, then the marker, and leaves no spaces', () => {
+    expect(back('- a\n- [ ] |')).toBe('- a\n- |');
+    expect(back('- a\n- [x] |done')).toBe('- a\n- |done');
+    expect(back('1. [ ] |')).toBe('1. |');
+    expect(back('- a\n- |')).toBe('- a\n|');
+    expect(back('- a\n- |b')).toBe('- a\n|b');
+  });
+
+  it('moves a nested item out a level', () => {
+    expect(back('- a\n  - |')).toBe('- a\n- |');
+    expect(back('- a\n  - b\n    - |c')).toBe('- a\n  - b\n  - |c');
+    expect(back('- a\n  - [ ] |')).toBe('- a\n  - |');
+  });
+
+  it('leaves everything else to the usual Backspace', () => {
+    expect(back('- a|')).toBeNull();
+    expect(back('- [ ] t|ask')).toBeNull();
+    expect(back('-| a')).toBeNull();
+    expect(back('plain |')).toBeNull();
   });
 });

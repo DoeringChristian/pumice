@@ -178,6 +178,29 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+/** The indentation of a line that has nothing else yet, in the steps it is drawn in. */
+class IndentWidget extends WidgetType {
+  constructor(private readonly kinds: readonly string[]) {
+    super();
+  }
+
+  toDOM(): HTMLElement {
+    const box = document.createElement('span');
+    box.className = 'cm-pm-indent-only';
+    for (const kind of this.kinds) {
+      const step = document.createElement('span');
+      step.className = kind;
+      step.textContent = kind === 'cm-pm-indent' ? '  ' : ' ';
+      box.append(step);
+    }
+    return box;
+  }
+
+  override eq(other: IndentWidget): boolean {
+    return other.kinds.join() === this.kinds.join();
+  }
+}
+
 class BulletWidget extends WidgetType {
   toDOM(): HTMLElement {
     const dot = document.createElement('span');
@@ -1621,6 +1644,16 @@ function buildDecorations(view: EditorView): DecorationSet {
   // Most things give way to their source only when the cursor is in or right at them: the
   // rest of the line stays drawn. (Headings and blocks show their source for the whole line.)
   const near = (from: number, to: number) => revealedAt(state, from, to);
+  /**
+   * For the marks of list items (a dash, a box): shown as source only where the cursor, or an
+   * end of the selection, is at them; a selection over several lines leaves them drawn (moved
+   * lines keep their boxes).
+   */
+  const atMark = (from: number, to: number) =>
+    near(from, to) &&
+    state.selection.ranges.some(
+      (r) => (r.head >= from && r.head <= to) || (r.anchor >= from && r.anchor <= to),
+    );
   const decorations: Range<Decoration>[] = [];
   const hide = (from: number, to: number) => {
     if (from < to) decorations.push(Decoration.replace({}).range(from, to));
@@ -1932,7 +1965,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         if (name === 'TaskMarker') {
           // `- [ ]` as a whole: the source shows with the cursor at the dash or the box.
           const dash = node.node.parent?.prevSibling;
-          if (!near(dash?.name === 'ListMark' ? dash.from : node.from, node.to)) {
+          if (!atMark(dash?.name === 'ListMark' ? dash.from : node.from, node.to)) {
             const checked =
               state.doc.sliceString(node.from + 1, node.from + 2).toLowerCase() === 'x';
             decorations.push(
@@ -1968,12 +2001,12 @@ function buildDecorations(view: EditorView): DecorationSet {
           const task = node.node.nextSibling;
           if (task?.name === 'Task') {
             const box = task.getChild('TaskMarker');
-            if (!near(node.from, box?.to ?? task.from)) hide(node.from, task.from);
+            if (!atMark(node.from, box?.to ?? task.from)) hide(node.from, task.from);
             return;
           }
           // A dot also on the line being edited, unless the cursor is right at the dash (or
           // the dash is selected): then the dash can be changed.
-          if (!near(node.from, node.to)) {
+          if (!atMark(node.from, node.to)) {
             decorations.push(
               Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to),
             );
@@ -1986,44 +2019,85 @@ function buildDecorations(view: EditorView): DecorationSet {
   // The indentation of nested list items: each step is as wide as a marker with its space, so
   // a nested item starts under the text of the one above, and carries a faint line that shows
   // how far the list above it reaches.
+  /** Whether a line (not a blank one) is one of a list: an item, or a line set in under one. */
+  const inList = (line: { from: number; text: string }) => {
+    const indent = /^[ \t]*/.exec(line.text)![0];
+    if (indent.length === line.text.length) return false;
+    for (let n = syntaxTree(state).resolveInner(line.from + indent.length, 1); ; n = n.parent!) {
+      if (n.name === 'FencedCode' || n.name === 'CodeBlock') return false;
+      if (n.name === 'BulletList' || n.name === 'OrderedList') return true;
+      if (!n.parent) return false;
+    }
+  };
   for (const { from, to } of view.visibleRanges) {
+    // Whether the line above is one of a list (also above the part drawn: read from the note).
+    const first = state.doc.lineAt(from);
+    let above = first.number > 1 && inList(state.doc.line(first.number - 1));
     for (let pos = from; pos <= to;) {
       const line = state.doc.lineAt(pos);
       pos = line.to + 1;
       const indent = /^[ \t]*/.exec(line.text)![0];
-      if (indent.length === line.length) continue;
-      const marker = /^(?:[-*+]|\d+[.)])[ \t]+/.exec(line.text.slice(indent.length))?.[0];
-      if (!indent && !marker) continue;
-      let listed = false;
-      for (let n = syntaxTree(state).resolveInner(line.from + indent.length, 1); ;) {
-        if (n.name === 'FencedCode' || n.name === 'CodeBlock') {
-          listed = false;
-          break;
-        }
-        if (n.name === 'BulletList' || n.name === 'OrderedList') listed = true;
-        if (!n.parent) break;
-        n = n.parent;
+      const blank = indent.length === line.length;
+      // A line of nothing but its indentation under an item (Shift+Enter has just made it) is
+      // set in as the item's text is: the cursor is where the text will be.
+      if (blank && !(above && indent)) {
+        above = false;
+        continue;
       }
+      const marker = /^(?:[-*+]|\d+[.)])[ \t]+/.exec(line.text.slice(indent.length))?.[0];
+      if (!indent && !marker) {
+        above = false;
+        continue;
+      }
+      let listed = blank;
+      if (!blank)
+        for (let n = syntaxTree(state).resolveInner(line.from + indent.length, 1); ;) {
+          if (n.name === 'FencedCode' || n.name === 'CodeBlock') {
+            listed = false;
+            break;
+          }
+          if (n.name === 'BulletList' || n.name === 'OrderedList') listed = true;
+          if (!n.parent) break;
+          n = n.parent;
+        }
+      above = listed;
       if (!listed) continue;
       let steps = 0;
       let spare = 0;
+      const kinds: string[] = [];
       for (let i = 0; i < indent.length;) {
         // A step is a tab or two spaces; a single space left over is kept as it is.
         const length = indent[i] === '\t' ? 1 : indent[i + 1] === ' ' ? 2 : 1;
         if (indent[i] === '\t' || length === 2) {
           steps++;
-          decorations.push(
-            Decoration.mark({ class: 'cm-pm-indent' }).range(line.from + i, line.from + i + length),
-          );
+          kinds.push('cm-pm-indent');
+          if (!blank)
+            decorations.push(
+              Decoration.mark({ class: 'cm-pm-indent' }).range(
+                line.from + i,
+                line.from + i + length,
+              ),
+            );
         } else {
           // Half a step: three spaces under `1. ` reach as far as the number does.
           spare++;
-          decorations.push(
-            Decoration.mark({ class: 'cm-pm-indent-half' }).range(line.from + i, line.from + i + 1),
-          );
+          kinds.push('cm-pm-indent-half');
+          if (!blank)
+            decorations.push(
+              Decoration.mark({ class: 'cm-pm-indent-half' }).range(
+                line.from + i,
+                line.from + i + 1,
+              ),
+            );
         }
         i += length;
       }
+      // A line of only the indentation: drawn as one piece, so the cursor at its end stands
+      // behind it (where the text will be), not within its last step.
+      if (blank)
+        decorations.push(
+          Decoration.replace({ widget: new IndentWidget(kinds) }).range(line.from, line.to),
+        );
       // A long item wraps under its own text, not back at the edge of the page: the line hangs
       // by the width of everything in front of the text (the steps, and the marker).
       // A number takes half a step for each of its characters (`1. ` is three), whatever the
@@ -2043,7 +2117,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         Decoration.line({
           class: 'cm-pm-hang',
           attributes: {
-            style: `--pm-hang-steps:${steps + (marker && !numbered ? 1 : 0)};--pm-hang-chars:${spare + numbered}`,
+            style: `--pm-hang-steps:${steps + (marker && !numbered ? 1 : 0)};--pm-hang-chars:${spare + numbered};--pm-guides:${steps}`,
           },
         }).range(line.from),
       );

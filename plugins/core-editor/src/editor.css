@@ -967,15 +967,7 @@ input.cm-pm-caption-id.is-editing {
   white-space: pre;
   vertical-align: top;
 }
-.cm-pm-indent::before {
-  content: '';
-  position: absolute;
-  /* Under the middle of the marker of the level above. */
-  left: 0.5em;
-  top: 0;
-  bottom: 0;
-  border-left: 1px solid var(--border);
-}
+
 /* A single space of indentation, and each character of a number with its dot and space: half
    a step. Everything in front of the text of a list item is counted in these, so the text, the
    rows it wraps to and the lines set in under it by hand start at the same place. */
@@ -1344,6 +1336,19 @@ input.cm-pm-caption-id.is-editing {
   );
   padding-left: var(--pm-hang);
   text-indent: calc(-1 * var(--pm-hang));
+}
+/* The faint line for each level a nested item is in, under the middle of that level's marker:
+   drawn on the whole line, so it goes on down the rows a long item wraps to. */
+.pm-markdown-page .cm-line.cm-pm-hang {
+  --pm-step: calc(1.1em + var(--pm-space, 0.28em));
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--border) 0 1px,
+    transparent 1px var(--pm-step)
+  );
+  background-position: 0.5em 0;
+  background-size: calc(var(--pm-guides, 0) * var(--pm-step)) 100%;
+  background-repeat: no-repeat;
 }
 /* What stands in the line (markers, pictures, formulas) starts where it is put. */
 .pm-markdown-page .cm-line.cm-pm-hang > * {

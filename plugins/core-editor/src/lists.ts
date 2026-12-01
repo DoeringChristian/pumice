@@ -1,5 +1,11 @@
 import { syntaxTree } from '@codemirror/language';
-import { EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
+import {
+  EditorSelection,
+  EditorState,
+  Prec,
+  type Extension,
+  type TransactionSpec,
+} from '@codemirror/state';
 import { ViewPlugin, keymap, type EditorView, type ViewUpdate } from '@codemirror/view';
 
 /** Editing lists: a new line within an item, and selections that take the first marker along. */
@@ -291,12 +297,62 @@ const spaceWidth = ViewPlugin.fromClass(
   },
 );
 
+/**
+ * Backspace right behind an item's marks, step by step and without leaving spaces behind: a
+ * task's box goes first (`- [ ] |` → `- |`), then a nested item moves out a level
+ * (`  - |` → `- |`), then the marker itself (`- |` → `|`). Null elsewhere: the usual Backspace.
+ */
+export function deleteListMark(state: EditorState): TransactionSpec | null {
+  if (state.selection.ranges.length > 1) return null;
+  const sel = state.selection.main;
+  if (!sel.empty || !inList(state, sel.head)) return null;
+  const line = state.doc.lineAt(sel.head);
+  const m = MARKER.exec(line.text);
+  if (!m) return null;
+  const box = /^\[[ xX]\][ \t]*/.exec(line.text.slice(m[0].length))?.[0] ?? '';
+  const end = line.from + m[0].length + box.length;
+  if (sel.head !== end) return null;
+  const done = (from: number, to: number, insert = '') => ({
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length },
+    userEvent: 'delete.backward',
+    scrollIntoView: true,
+  });
+  if (box) return done(line.from + m[0].length, end);
+  const indent = m[1]!;
+  if (indent) {
+    // Out to the level of the item it is in: the nearest one above that starts further out.
+    let outer = '';
+    for (let n = line.number - 1; n >= 1; n--) {
+      const above = MARKER.exec(state.doc.line(n).text);
+      if (above && above[1]!.length < indent.length) {
+        outer = above[1]!;
+        break;
+      }
+    }
+    // (The cursor stays behind the marker.)
+    return {
+      ...done(line.from, line.from + indent.length, outer),
+      selection: { anchor: sel.head - (indent.length - outer.length) },
+    };
+  }
+  return done(line.from, end);
+}
+
 export function listEditing(): Extension {
   return [
     Prec.high(
       keymap.of([
         { key: 'Shift-Enter', run: newlineInItem },
         { key: 'Enter', run: newItemAfterContinuation },
+        {
+          key: 'Backspace',
+          run: (view) => {
+            const spec = view.state.readOnly ? null : deleteListMark(view.state);
+            if (spec) view.dispatch(spec);
+            return !!spec;
+          },
+        },
       ]),
     ),
     selectMarker,

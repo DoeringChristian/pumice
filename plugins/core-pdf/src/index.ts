@@ -1,6 +1,9 @@
 import {
+  Comments,
+  CommentsUi,
   Links,
   PlatformService,
+  Remembered,
   Vault,
   Workspace,
   basename,
@@ -14,8 +17,18 @@ import './pdf.css';
 
 export const manifest = manifestJson;
 
+/** Where each PDF was read last, on this device: from the top in page units, and the zoom. */
+const positions = new Remembered<{ top: number; zoom?: number }>(
+  (a, b) => a.top === b.top && a.zoom === b.zoom,
+);
+
 export const plugin = definePlugin({
-  activate(ctx) {
+  async activate(ctx) {
+    positions.keep(
+      await ctx.storage.get('positions'),
+      (text) => void ctx.storage.set('positions', text),
+    );
+    ctx.register(positions);
     const vault = ctx.use(Vault);
     const workspace = ctx.use(Workspace);
     const store = new AnnotationStore({ fs: ctx.use(PlatformService).fs });
@@ -49,6 +62,13 @@ export const plugin = definePlugin({
               }
               return `[[${basename(path)}#${subpath}]]`;
             },
+            comments: () => {
+              const api = ctx.tryUse(Comments);
+              const ui = ctx.tryUse(CommentsUi);
+              return api && ui ? { api, ui } : undefined;
+            },
+            position: (path) => positions.get(path),
+            setPosition: (path, at) => positions.learn(path, at),
             lastColor: () => ctx.settings.get('color', HIGHLIGHT_COLORS[0]!.value),
             setLastColor: (color) => void ctx.settings.set('color', color),
           }),

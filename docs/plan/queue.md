@@ -16,6 +16,13 @@ link to where they are worked out.
   link and the agents): a link that edits but does not run agents (to share); "new key" to
   shut out the old link; the ChatGPT assistant on the server (its sign-in held there); the
   Docker image with the web app.
+- **Large served folders** (research projects with `runs/`): the whole folder stays visible and
+  every file opens; nothing is left out. What changes is how it is carried: only notes and
+  drawings are shared documents; every other file is read from the folder by path when it is
+  opened or shown (no copy in the server's blobs, no download into every browser up front, no
+  100 MB limit); folders are listed when opened, not all files in one shared list; symbolic links
+  inside the folder are followed (Hydra's `runs/<name>/latest`). A setting may only keep folders
+  out of the index and search (not out of view).
 - **Browser vaults without a server**: create and open vaults kept only in the browser (the
   GitHub Pages app on its own), download a vault as a zip and import one.
 - **The server serves the web app** (one program: hosted mode), finding its server by itself.

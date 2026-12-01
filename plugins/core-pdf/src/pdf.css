@@ -241,6 +241,40 @@
   border-color: var(--accent);
 }
 
+/* A highlight's comments, in its box */
+.pm-pdf-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pm-pdf-comment {
+  color: var(--text);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pm-pdf-comment-author {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.pm-pdf-comment-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.pm-pdf-comment-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* The list of highlights */
 .pm-pdf-list {
   flex: none;
@@ -310,4 +344,50 @@
     z-index: 6;
     box-shadow: var(--shadow);
   }
+}
+/* Finding text: the field in the bar, and the matches on the pages. */
+.pm-pdf-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pm-pdf-search[hidden] {
+  display: none;
+}
+.pm-pdf-search-input {
+  width: 180px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.pm-pdf-search-input:focus {
+  border-color: var(--accent);
+}
+.pm-pdf-search-count {
+  min-width: 64px;
+  padding: 0 4px;
+  white-space: nowrap;
+  text-align: center;
+}
+.pm-pdf-found {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+}
+.pm-pdf-hit {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--highlight);
+  opacity: 0.6;
+}
+.pm-pdf-hit.is-current {
+  background: var(--accent);
+  opacity: 0.45;
 }

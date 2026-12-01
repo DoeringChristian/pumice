@@ -131,3 +131,42 @@ describe('comments in a drawing', () => {
     expect((await store.threads('note.md'))[0]!.comments[0]!.draft).toBe(true);
   });
 });
+
+describe('comments on a PDF’s highlights', () => {
+  it('keeps the highlight a thread is on, and never reads the PDF as text', async () => {
+    const files: Record<string, string> = {};
+    let reads = 0;
+    const store = new CommentStore({
+      fs: {
+        stat: async (p: string) => (p in files ? { path: p } : null),
+        readText: async (p: string) => files[p]!,
+        write: async (p: string, data: string) => void (files[p] = data),
+        remove: async (p: string) => void delete files[p],
+      } as unknown as PlatformFs,
+      index: { getFile: () => ({ path: 'paper.pdf' }) } as unknown as MetadataIndexApi,
+      documents: {
+        read: async () => {
+          reads++;
+          return '%PDF-1.4 …';
+        },
+        peek: () => undefined,
+      } as unknown as DocumentsApi,
+      author: () => 'Me',
+    });
+    const place = { annotation: 'h1', page: 2, label: 'importance sampling' };
+    await store.addPlacedThread('paper.pdf', { pdf: place }, 'Why this?', 'Me', {
+      created: '2026-01-02T03:04:05.000Z',
+    });
+    await store.addPlacedThread(
+      'paper.pdf',
+      { pdf: { ...place, annotation: 'h0', page: 0 } },
+      'First',
+    );
+    const threads = await store.threads('paper.pdf');
+    expect(threads.map((t) => t.comments[0]!.body)).toEqual(['First', 'Why this?']);
+    expect(threads[1]!.anchor.pdf).toEqual(place);
+    expect(threads[1]!.range).toBeNull();
+    expect(threads[1]!.comments[0]!.created).toBe('2026-01-02T03:04:05.000Z');
+    expect(reads).toBe(0);
+  });
+});

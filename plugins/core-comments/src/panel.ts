@@ -176,6 +176,15 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
       void render();
       return;
     }
+    // In a PDF: the PDF, at the highlight.
+    if (t.anchor.pdf) {
+      const { page, annotation } = t.anchor.pdf;
+      void workspace.openFile(path, {
+        state: { subpath: `page=${page + 1}&annotation=${annotation}` },
+      });
+      void render();
+      return;
+    }
     const view = deps.editorFor(path);
     if (view && t.range) {
       view.dispatch({
@@ -203,7 +212,7 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
 
   const threadCard = (path: VaultPath, t: LocatedThread): HTMLElement => {
     const focused = state.focusThread === t.id;
-    const place = t.anchor.drawing;
+    const place = t.anchor.drawing ?? t.anchor.pdf;
     const card = h('article', {
       class: `pm-comment-thread${focused ? ' is-focused' : ''}${t.resolved ? ' is-resolved' : ''}${t.range || place ? '' : ' is-detached'}`,
       dataset: { thread: t.id },
@@ -213,11 +222,13 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
       'button',
       {
         class: 'pm-comment-quote',
-        title: place
-          ? 'Show in the drawing'
-          : t.range
-            ? 'Show in note'
-            : 'The text was deleted: show where it was',
+        title: t.anchor.pdf
+          ? 'Show in the PDF'
+          : place
+            ? 'Show in the drawing'
+            : t.range
+              ? 'Show in note'
+              : 'The text was deleted: show where it was',
         onclick: () => reveal(path, t),
       },
       shown.trim() ? shown.replace(/\s+/g, ' ').slice(0, 160) : '(not recorded)',
@@ -403,7 +414,8 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
     const gen = ++generation;
     const path = workspace.activeFile;
     const drawing = !!path && /\.excalidraw(\.md)?$/i.test(path);
-    if (!path || !(drawing || path.toLowerCase().endsWith('.md'))) {
+    const pdf = !!path && /\.pdf$/i.test(path);
+    if (!path || !(drawing || pdf || path.toLowerCase().endsWith('.md'))) {
       body.replaceChildren(h('div', { class: 'pm-panel-empty' }, 'No note open.'));
       return;
     }
@@ -439,9 +451,9 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
       );
     }
     const visible = threads.filter((t) => state.showResolved || !t.resolved);
-    for (const t of visible.filter((x) => x.range || x.anchor.drawing))
-      children.push(threadCard(path, t));
-    const detached = visible.filter((x) => !x.range && !x.anchor.drawing);
+    const placed = (x: LocatedThread) => !!(x.range || x.anchor.drawing || x.anchor.pdf);
+    for (const t of visible.filter(placed)) children.push(threadCard(path, t));
+    const detached = visible.filter((x) => !placed(x));
     if (detached.length) {
       children.push(h('div', { class: 'pm-panel-section-title' }, 'Text was deleted'));
       for (const t of detached) children.push(threadCard(path, t));
@@ -454,9 +466,11 @@ export function renderPanel(container: HTMLElement, deps: PanelDeps, state: Pane
           { class: 'pm-panel-empty' },
           resolved
             ? `No open comments (${resolved} resolved).`
-            : drawing
-              ? 'No comments. Select something in the drawing and press ⌘/Ctrl+Alt+M, or mark an area with the comment tool.'
-              : 'No comments. Select text and click the comment button next to it (or press ⌘/Ctrl+Alt+M).',
+            : pdf
+              ? 'No comments. Select text in the PDF and click the comment button, or click a highlight.'
+              : drawing
+                ? 'No comments. Select something in the drawing and press ⌘/Ctrl+Alt+M, or mark an area with the comment tool.'
+                : 'No comments. Select text and click the comment button next to it (or press ⌘/Ctrl+Alt+M).',
         ),
       );
     }

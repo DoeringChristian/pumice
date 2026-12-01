@@ -12,7 +12,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "postinstall": "node scripts/link-excalidraw.mjs",
+    "postinstall": "node scripts/link-excalidraw.mjs && node scripts/repair-electron.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

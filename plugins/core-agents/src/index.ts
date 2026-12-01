@@ -640,17 +640,22 @@ export const plugin = definePlugin({
           .join('\n');
         const place = thread.anchor.drawing;
         const at = (n: number) => Math.round(n);
+        const pdf = thread.anchor.pdf;
         const prompt = [
-          place
-            ? `You were mentioned in a comment thread on the drawing \`${path}\`.`
-            : `You were mentioned in a comment thread on the note \`${path}\`.`,
-          place
-            ? place.elements.length
-              ? `The comment is on ${place.elements.length === 1 ? 'the element' : 'the elements'} ${place.elements.map((id) => `[${id}]`).join(', ')} (${place.label}), within x ${at(place.x)}…${at(place.x + place.width)}, y ${at(place.y)}…${at(place.y + place.height)}. Read the drawing to see ${place.elements.length === 1 ? 'it' : 'them'}; change it only with the drawing tools.`
-              : `The comment is on an area of the drawing: x ${at(place.x)}…${at(place.x + place.width)}, y ${at(place.y)}…${at(place.y + place.height)} (${place.label}). Read the drawing to see what is there; change it only with the drawing tools.`
-            : `The comment is attached to this text${where}:\n> ${thread.anchor.exact.replace(/\n/g, '\n> ') || '(no text)'}`,
+          pdf
+            ? `You were mentioned in a comment thread on the PDF \`${path}\`.`
+            : place
+              ? `You were mentioned in a comment thread on the drawing \`${path}\`.`
+              : `You were mentioned in a comment thread on the note \`${path}\`.`,
+          pdf
+            ? `The comment is on a passage highlighted on page ${pdf.page + 1}:\n> ${pdf.label.replace(/\n/g, '\n> ') || '(no text)'}\nLink to it from a note as [[${path}#page=${pdf.page + 1}&annotation=${pdf.annotation}]].`
+            : place
+              ? place.elements.length
+                ? `The comment is on ${place.elements.length === 1 ? 'the element' : 'the elements'} ${place.elements.map((id) => `[${id}]`).join(', ')} (${place.label}), within x ${at(place.x)}…${at(place.x + place.width)}, y ${at(place.y)}…${at(place.y + place.height)}. Read the drawing to see ${place.elements.length === 1 ? 'it' : 'them'}; change it only with the drawing tools.`
+                : `The comment is on an area of the drawing: x ${at(place.x)}…${at(place.x + place.width)}, y ${at(place.y)}…${at(place.y + place.height)} (${place.label}). Read the drawing to see what is there; change it only with the drawing tools.`
+              : `The comment is attached to this text${where}:\n> ${thread.anchor.exact.replace(/\n/g, '\n> ') || '(no text)'}`,
           `Thread:\n${conversation}`,
-          `Answer the latest comment. If it asks for a change to the ${place ? 'drawing' : 'note'}, make the change, then say briefly what you did. Your final message is posted as your reply in the thread, so keep it short and do not repeat the question.`,
+          `Answer the latest comment. If it asks for a change to the ${pdf ? 'notes about this PDF' : place ? 'drawing' : 'note'}, make the change, then say briefly what you did. Your final message is posted as your reply in the thread, so keep it short and do not repeat the question.`,
         ].join('\n\n');
 
         // The chat may not be on screen: approvals for this answer are asked in a dialog.

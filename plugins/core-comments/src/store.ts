@@ -3,6 +3,7 @@ import {
   type CommentEntry,
   type CommentThread,
   type CommentsApi,
+  type CommentPlace,
   type DocumentsApi,
   type DrawingPlace,
   type LocatedThread,
@@ -90,13 +91,20 @@ export class CommentStore implements CommentsApi {
     return file;
   }
 
-  /** Serializes read-modify-write cycles. */
-  private mutate<T>(path: VaultPath, fn: (file: CommentsFile, text: string) => T): Promise<T> {
+  /**
+   * Serializes read-modify-write cycles. The file's text is read only for what needs it (a
+   * thread on text): a PDF has none.
+   */
+  private mutate<T>(
+    path: VaultPath,
+    fn: (file: CommentsFile, text: string) => T,
+    needsText = false,
+  ): Promise<T> {
     const run = async () => {
       if (!this.deps.index.getFile(path)) throw new Error(`'${path}' is not a note in this vault.`);
       const id = path;
       const file = await this.load(path);
-      const text = await this.deps.documents.read(path);
+      const text = needsText ? await this.deps.documents.read(path) : '';
       const before = JSON.stringify(file.threads);
       const result = fn(file, text);
       if (JSON.stringify(file.threads) === before && file.path === path) return result;
@@ -124,20 +132,27 @@ export class CommentStore implements CommentsApi {
     if (!this.deps.index.getFile(path)) return [];
     const file = await this.load(path);
     if (!file.threads.length) return [];
-    const text = this.deps.documents.peek(path) ?? (await this.deps.documents.read(path));
+    // (Nothing is at hand of a text that an earlier version recorded as empty; a comment in a
+    // drawing or a PDF is on no text.)
+    const onText = (t: CommentThread) => !!t.anchor.exact && !t.anchor.drawing && !t.anchor.pdf;
+    const text = file.threads.some(onText)
+      ? (this.deps.documents.peek(path) ?? (await this.deps.documents.read(path)))
+      : '';
     const located = file.threads.map((t) => ({
       ...t,
-      // (Nothing is at hand of a text that an earlier version recorded as empty; a comment in
-      // a drawing is on no text.)
-      range: t.anchor.exact && !t.anchor.drawing ? resolveAnchor(text, t.anchor) : null,
+      range: onText(t) ? resolveAnchor(text, t.anchor) : null,
     }));
-    // In a drawing from the top down, then from left to right.
+    // In a drawing from the top down, then from left to right; in a PDF by page.
     const place = (t: LocatedThread) => t.anchor.drawing;
     return located.sort((a, b) => {
       const p = place(a);
       const q = place(b);
       if (p && q) return p.y - q.y || p.x - q.x;
       if (p || q) return p ? -1 : 1;
+      const pa = a.anchor.pdf;
+      const pb = b.anchor.pdf;
+      if (pa && pb) return pa.page - pb.page;
+      if (pa || pb) return pa ? -1 : 1;
       return a.range && b.range ? a.range.from - b.range.from : a.range ? -1 : b.range ? 1 : 0;
     });
   }
@@ -149,24 +164,28 @@ export class CommentStore implements CommentsApi {
     author = this.deps.author(),
     opts: { draft?: boolean } = {},
   ): Promise<CommentThread> {
-    return this.mutate(path, (file, text) => {
-      const thread: CommentThread = {
-        id: newId(),
-        anchor: createAnchor(text, range.from, range.to),
-        resolved: false,
-        comments: [
-          {
-            id: newId(),
-            author,
-            body,
-            created: new Date().toISOString(),
-            ...(opts.draft ? { draft: true } : {}),
-          },
-        ],
-      };
-      file.threads.push(thread);
-      return thread;
-    });
+    return this.mutate(
+      path,
+      (file, text) => {
+        const thread: CommentThread = {
+          id: newId(),
+          anchor: createAnchor(text, range.from, range.to),
+          resolved: false,
+          comments: [
+            {
+              id: newId(),
+              author,
+              body,
+              created: new Date().toISOString(),
+              ...(opts.draft ? { draft: true } : {}),
+            },
+          ],
+        };
+        file.threads.push(thread);
+        return thread;
+      },
+      true,
+    );
   }
 
   addDrawingThread(
@@ -176,17 +195,33 @@ export class CommentStore implements CommentsApi {
     author = this.deps.author(),
     opts: { draft?: boolean } = {},
   ): Promise<CommentThread> {
+    return this.addPlacedThread(path, { drawing: place }, body, author, opts);
+  }
+
+  addPlacedThread(
+    path: VaultPath,
+    place: CommentPlace,
+    body: string,
+    author = this.deps.author(),
+    opts: { draft?: boolean; created?: string } = {},
+  ): Promise<CommentThread> {
     return this.mutate(path, (file) => {
       const thread: CommentThread = {
         id: newId(),
-        anchor: { exact: '', prefix: '', suffix: '', start: 0, drawing: { ...place } },
+        anchor: {
+          exact: '',
+          prefix: '',
+          suffix: '',
+          start: 0,
+          ...('drawing' in place ? { drawing: { ...place.drawing } } : { pdf: { ...place.pdf } }),
+        },
         resolved: false,
         comments: [
           {
             id: newId(),
             author,
             body,
-            created: new Date().toISOString(),
+            created: opts.created ?? new Date().toISOString(),
             ...(opts.draft ? { draft: true } : {}),
           },
         ],
@@ -290,14 +325,14 @@ export class CommentStore implements CommentsApi {
     if (!this.cache.get(path)?.threads.length) return Promise.resolve();
     // Text that was deleted, or may have come back: the lists are drawn again.
     // (Comments in a drawing are on no text.)
-    const threads = this.cache.get(path)!.threads.filter((t) => !t.anchor.drawing);
+    const threads = this.cache.get(path)!.threads.filter((t) => !t.anchor.drawing && !t.anchor.pdf);
     const lost = threads.some((t) => {
       const r = ranges.get(t.id);
       return !r || r.from === r.to;
     });
     return this.mutate(path, (file) => {
       for (const t of file.threads) {
-        if (t.anchor.drawing) continue;
+        if (t.anchor.drawing || t.anchor.pdf) continue;
         const r = ranges.get(t.id);
         // Of deleted text the comment keeps what it was, and where (undo brings it back).
         if (!r || r.from === r.to) continue;

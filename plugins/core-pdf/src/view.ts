@@ -1,4 +1,7 @@
 import {
+  type CommentsApi,
+  type CommentsUiApi,
+  type LocatedThread,
   basename,
   type VaultApi,
   type VaultPath,
@@ -11,6 +14,7 @@ import { createIcon, h } from '@pumice/ui';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport, RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
+import { findAll, pageText, piecesOf, textBox, type PageText } from './search';
 import {
   HIGHLIGHT_COLORS,
   mergeBoxes,
@@ -30,6 +34,11 @@ export interface PdfViewDeps {
   link(path: VaultPath, subpath: string): string;
   lastColor(): string;
   setLastColor(color: string): void;
+  /** Comments, where the app has them: a highlight's are a thread of them. */
+  comments?(): { api: CommentsApi; ui: CommentsUiApi } | undefined;
+  /** Where a PDF was read last (from the top in page units), and at what zoom. */
+  position(path: VaultPath): { top: number; zoom?: number } | undefined;
+  setPosition(path: VaultPath, at: { top: number; zoom?: number }): void;
 }
 
 interface Slot {
@@ -63,6 +72,9 @@ export function parseTarget(subpath: unknown): { page?: number; annotation?: str
   };
 }
 
+/** Notes being moved into comment threads, per PDF: shared by all its views. */
+const notesMoving = new Map<string, Promise<void>>();
+
 export function createPdfView(
   view: ViewContext,
   initial: ViewState,
@@ -84,11 +96,31 @@ export function createPdfView(
   });
   const count = h('span', { class: 'pm-pdf-count' });
   listToggle.append(count);
+  const searchInput = h('input', {
+    class: 'pm-pdf-search-input',
+    type: 'text',
+    placeholder: 'Find in PDF',
+    'aria-label': 'Find in PDF',
+    spellcheck: false,
+  });
+  const searchCount = h('span', { class: 'pm-pdf-search-count' });
+  const searchBox = h(
+    'div',
+    { class: 'pm-pdf-search', hidden: true },
+    searchInput,
+    searchCount,
+    button('chevron-up', 'Previous match (Shift+Enter)', () => void showMatch(current - 1)),
+    button('chevron-down', 'Next match (Enter)', () => void showMatch(current + 1)),
+    button('x', 'Close (Esc)', () => closeSearch()),
+  );
   const bar = h(
     'div',
     { class: 'pm-pdf-bar' },
     pageLabel,
     h('span', { class: 'pm-pdf-spacer' }),
+    searchBox,
+    button('search', 'Find in PDF (⌘/Ctrl+F)', () => openSearch()),
+    h('span', { class: 'pm-pdf-sep' }),
     button('minus', 'Zoom out', () => step(-1)),
     zoomLabel,
     button('plus', 'Zoom in', () => step(1)),
@@ -132,12 +164,29 @@ export function createPdfView(
       zoom === 'fit' ? `Fit (${Math.round(s * 100)}%)` : `${Math.round(s * 100)}%`;
     scheduleDraw();
   };
-  const setZoom = (next: number | 'fit') => {
-    // Keep the same place of the document in view.
-    const anchor = scroller.scrollHeight ? scroller.scrollTop / scroller.scrollHeight : 0;
+  /**
+   * Zooms about a point of the window (the cursor; the middle of the view by default): the
+   * place of the page under it stays under it.
+   */
+  const setZoom = (next: number | 'fit', at?: { x: number; y: number }) => {
+    const box = scroller.getBoundingClientRect();
+    const point = at ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    const before = scale();
+    // The page at the point (or the nearest one above it), and the place on it in page units.
+    let held: { slot: Slot; u: number; v: number } | undefined;
+    for (const slot of slots) {
+      const r = slot.el.getBoundingClientRect();
+      if (r.top > point.y && held) break;
+      held = { slot, u: (point.x - r.left) / before, v: (point.y - r.top) / before };
+    }
     zoom = next;
     applyScale();
-    scroller.scrollTop = anchor * scroller.scrollHeight;
+    remember();
+    if (!held) return;
+    const after = scale();
+    const r = held.slot.el.getBoundingClientRect();
+    scroller.scrollLeft += r.left + held.u * after - point.x;
+    scroller.scrollTop += r.top + held.v * after - point.y;
   };
   const step = (dir: 1 | -1) => {
     const current = scale();
@@ -153,7 +202,10 @@ export function createPdfView(
     (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      setZoom(Math.min(4, Math.max(0.25, scale() * Math.exp(-e.deltaY / 300))));
+      setZoom(Math.min(4, Math.max(0.25, scale() * Math.exp(-e.deltaY / 300))), {
+        x: e.clientX,
+        y: e.clientY,
+      });
     },
     { passive: false },
   );
@@ -170,6 +222,23 @@ export function createPdfView(
     pageLabel.textContent = slots.length ? `Page ${currentPage() + 1} of ${slots.length}` : '';
   };
   scroller.addEventListener('scroll', updatePageLabel, { passive: true });
+  // Where it is read is remembered, a moment after scrolling (or zooming) stops; not while it is
+  // being opened and put in place.
+  let remembering = false;
+  let rememberTimer: ReturnType<typeof setTimeout> | undefined;
+  const remember = () => {
+    if (!remembering || !path) return;
+    clearTimeout(rememberTimer);
+    const at = path;
+    rememberTimer = setTimeout(() => {
+      if (!remembering || at !== path) return;
+      deps.setPosition(at, {
+        top: Math.round(scroller.scrollTop / scale()),
+        ...(zoom === 'fit' ? {} : { zoom }),
+      });
+    }, 400);
+  };
+  scroller.addEventListener('scroll', remember, { passive: true });
 
   // ---- Pages --------------------------------------------------------------------------------
 
@@ -206,6 +275,8 @@ export function createPdfView(
         slot.width = viewport.width;
         slot.height = viewport.height;
         sizeSlot(slot);
+        // Fitted to the widest page, which this one may be (a page turned sideways).
+        if (zoom === 'fit') applyScale();
       }
       const textLayer = h('div', { class: 'textLayer pm-pdf-text' });
       slot.el.append(textLayer);
@@ -215,6 +286,7 @@ export function createPdfView(
         viewport,
       }).render();
       drawMarks(slot);
+      void drawFound(slot);
     })();
     await slot.loading.catch(() => undefined);
     if (gen === generation && visible.has(slot)) void draw(slot);
@@ -300,8 +372,9 @@ export function createPdfView(
         mark.style.height = px(b.bottom - b.top);
         mark.style.backgroundColor = a.color;
         slot.marks.append(mark);
-        if (a.note && i === boxes.length - 1) {
-          const flag = h('div', { class: 'pm-pdf-note-flag', title: a.note });
+        const said = saidOf(a);
+        if (said && i === boxes.length - 1) {
+          const flag = h('div', { class: 'pm-pdf-note-flag', title: said });
           flag.style.left = px(b.right);
           flag.style.top = px(b.top);
           flag.style.backgroundColor = a.color;
@@ -312,14 +385,271 @@ export function createPdfView(
     }
   };
 
+  // ---- Search -------------------------------------------------------------------------------
+
+  /** A piece of a page's text with its place (pdf.js's text item). */
+  type Piece = {
+    str: string;
+    hasEOL?: boolean;
+    transform: number[];
+    width: number;
+    fontName?: string;
+  };
+  type Found = {
+    text: PageText;
+    pieces: Piece[];
+    viewport: PageViewport;
+    fonts: Record<string, { fontFamily?: string }>;
+  };
+  /** The text of each page, read once it is searched. */
+  const texts = new Map<number, Promise<Found | undefined>>();
+  let matches: Array<{ page: number; from: number; to: number }> = [];
+  let current = -1;
+  let searching = false;
+  let searchGen = 0;
+
+  const textOf = (index: number) => {
+    let found = texts.get(index);
+    if (!found) {
+      const d = doc;
+      found = (async () => {
+        if (!d) return undefined;
+        const page = await d.getPage(index + 1);
+        const content = await page.getTextContent();
+        const pieces = content.items.filter((i) => 'str' in i) as unknown as Piece[];
+        return {
+          text: pageText(pieces),
+          pieces,
+          viewport: page.getViewport({ scale: 1 }),
+          fonts: content.styles as Found['fonts'],
+        };
+      })().catch(() => undefined);
+      texts.set(index, found);
+    }
+    return found;
+  };
+
+  const measure = document.createElement('canvas').getContext('2d');
+  /** How much of a text's width its first `n` letters take, in a font family. */
+  const shareOf = (text: string, n: number, family = 'sans-serif') => {
+    if (n <= 0 || !text) return 0;
+    if (n >= text.length) return 1;
+    if (!measure) return n / text.length;
+    measure.font = `100px ${family}`;
+    const whole = measure.measureText(text).width;
+    return whole > 0 ? measure.measureText(text.slice(0, n)).width / whole : n / text.length;
+  };
+
+  /** A match's boxes, at scale 1 from the page's top-left corner. */
+  const matchBoxes = (f: Found, m: { from: number; to: number }): Box[] =>
+    piecesOf(f.text, f.pieces, m.from, m.to).map(({ piece, from, to }) => {
+      const it = f.pieces[piece]!;
+      const tx = pdfjs.Util.transform(f.viewport.transform, it.transform) as number[];
+      // Where in the piece the letters are: by their widths in its font (as near as the
+      // browser has it), not as if all letters were as wide.
+      const share = (n: number) => shareOf(it.str, n, f.fonts[it.fontName ?? '']?.fontFamily);
+      return textBox(tx, it.width, share(from), share(to));
+    });
+
+  /** The newest drawing of each page's matches (an older one still reading its text gives up). */
+  const foundDrawn = new WeakMap<Slot, number>();
+  const drawFound = async (slot: Slot) => {
+    const mine = (foundDrawn.get(slot) ?? 0) + 1;
+    foundDrawn.set(slot, mine);
+    const here = matches.flatMap((m, i) => (m.page === slot.index ? [{ m, i }] : []));
+    let layer = slot.el.querySelector<HTMLElement>(':scope > .pm-pdf-found');
+    if (!here.length) {
+      layer?.remove();
+      return;
+    }
+    // (Made at once: two drawings at the same time share it.)
+    if (!layer) {
+      layer = h('div', { class: 'pm-pdf-found' });
+      slot.el.append(layer);
+    }
+    const f = await textOf(slot.index);
+    if (!f || foundDrawn.get(slot) !== mine) return;
+    layer.replaceChildren(
+      ...here.flatMap(({ m, i }) =>
+        matchBoxes(f, m).map((b) => {
+          const hit = h('div', { class: `pm-pdf-hit${i === current ? ' is-current' : ''}` });
+          hit.style.left = px(b.left);
+          hit.style.top = px(b.top);
+          hit.style.width = px(b.right - b.left);
+          hit.style.height = px(b.bottom - b.top);
+          return hit;
+        }),
+      ),
+    );
+  };
+  /** Draws the matches again: on the pages that have some, and off those that had. */
+  const drawAllFound = () => {
+    const pages = new Set(matches.map((m) => m.page));
+    for (const slot of slots)
+      if (pages.has(slot.index) || slot.el.querySelector(':scope > .pm-pdf-found'))
+        void drawFound(slot);
+  };
+
+  const updateCount = () => {
+    searchCount.textContent = !searchInput.value.trim()
+      ? ''
+      : matches.length
+        ? `${current + 1} of ${matches.length}${searching ? '…' : ''}`
+        : searching
+          ? 'Searching…'
+          : 'No results';
+  };
+
+  /** Shows a match (counted round): in the middle of the view, marked as the current one. */
+  const showMatch = async (i: number) => {
+    if (!matches.length) return;
+    current = (i + matches.length) % matches.length;
+    updateCount();
+    const m = matches[current]!;
+    const slot = slots[m.page];
+    const f = await textOf(m.page);
+    if (!slot || !f) return;
+    // Loaded first: until then the page has the first page's size, which a turned one has not.
+    await show(slot);
+    if (matches[current] !== m) return;
+    const b = matchBoxes(f, m)[0];
+    if (b) {
+      const s = scale();
+      scroller.scrollTop = slot.el.offsetTop + b.top * s - scroller.clientHeight / 3;
+      const x = slot.el.offsetLeft + b.left * s;
+      if (x < scroller.scrollLeft || x > scroller.scrollLeft + scroller.clientWidth - 60)
+        scroller.scrollLeft = x - scroller.clientWidth / 3;
+    }
+    drawAllFound();
+  };
+
+  /** Finds a query in all pages, from the first; goes to the first match from the page in view. */
+  const runSearch = async (query: string) => {
+    const gen = ++searchGen;
+    matches = [];
+    current = -1;
+    searching = !!query.trim() && !!doc;
+    updateCount();
+    drawAllFound();
+    if (!searching) return;
+    const here = currentPage();
+    let shown = false;
+    for (let i = 0; i < slots.length && matches.length < 5000; i++) {
+      const f = await textOf(i);
+      if (gen !== searchGen) return;
+      if (!f) continue;
+      for (const [from, to] of findAll(f.text.text, query)) matches.push({ page: i, from, to });
+      if (!shown) {
+        const k = matches.findIndex((m) => m.page >= here);
+        if (k >= 0) {
+          shown = true;
+          void showMatch(k);
+        }
+      }
+      if (matches.some((m) => m.page === i)) void drawFound(slots[i]!);
+      updateCount();
+    }
+    searching = false;
+    if (!shown && matches.length) void showMatch(0);
+    updateCount();
+  };
+
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The query typed is searched for once typing pauses (at once when asked to go on). */
+  const searchNow = () => {
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    void runSearch(searchInput.value);
+  };
+  searchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchNow, 200);
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchTimer) searchNow();
+      else void showMatch(current + (e.shiftKey ? -1 : 1));
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSearch();
+    }
+  });
+  const openSearch = () => {
+    const wasOpen = !searchBox.hidden;
+    searchBox.hidden = false;
+    searchInput.focus();
+    searchInput.select();
+    // What was searched before is searched again (closing took its matches away).
+    if (!wasOpen && searchInput.value.trim()) searchNow();
+  };
+  const closeSearch = () => {
+    searchBox.hidden = true;
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    searchGen++;
+    searching = false;
+    matches = [];
+    current = -1;
+    drawAllFound();
+    scroller.focus();
+  };
+  root.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      openSearch();
+    }
+  });
+
+  // ---- Comments on highlights ---------------------------------------------------------------
+
+  /** The comment threads on this PDF's highlights. */
+  let threads: LocatedThread[] = [];
+  const threadOf = (id: string) => {
+    const on = threads.filter((t) => t.anchor.pdf?.annotation === id);
+    return on.find((t) => !t.resolved) ?? on[0];
+  };
+  /** What is said about a highlight: its thread's first comment (or an old note). */
+  const saidOf = (a: PdfAnnotation) => threadOf(a.id)?.comments[0]?.body ?? a.note;
+  const placeOf = (a: PdfAnnotation) => ({ annotation: a.id, page: a.page, label: a.text });
+
+  /**
+   * Highlights' notes become the first comment of a thread on them (once): one PDF at a time
+   * for all its views, each note looked at again just before.
+   */
+  const moveNotes = (file: VaultPath, api: CommentsApi) => {
+    const run = async () => {
+      const [now, existing] = await Promise.all([store.list(file), api.threads(file)]);
+      for (const a of now) {
+        if (!a.note?.trim() || existing.some((t) => t.anchor.pdf?.annotation === a.id)) continue;
+        await api.addPlacedThread(file, { pdf: placeOf(a) }, a.note.trim(), undefined, {
+          created: a.updated ?? a.created,
+        });
+        await store.update(file, a.id, { note: '' });
+      }
+    };
+    const next = (notesMoving.get(file) ?? Promise.resolve()).then(run, run);
+    notesMoving.set(file, next);
+    return next.finally(() => {
+      if (notesMoving.get(file) === next) notesMoving.delete(file);
+    });
+  };
+
   const refresh = async () => {
     if (!path) return;
     const gen = generation;
-    const next = await store.list(path);
+    const file = path;
+    const next = await store.list(file);
+    const commenting = deps.comments?.();
+    const found = commenting ? await commenting.api.threads(file).catch(() => []) : [];
     if (gen !== generation) return;
     annotations = next;
+    threads = found.filter((t) => t.anchor.pdf);
     slots.forEach(drawMarks);
     renderList();
+    if (commenting && annotations.some((a) => a.note?.trim())) void moveNotes(file, commenting.api);
   };
 
   const closeFloating = () => {
@@ -438,7 +768,11 @@ export function createPdfView(
     closeFloating();
     const noteButton = h(
       'button',
-      { class: 'pm-pdf-tool', type: 'button', title: 'Highlight and add a note' },
+      {
+        class: 'pm-pdf-tool',
+        type: 'button',
+        title: deps.comments?.() ? 'Highlight and comment' : 'Highlight and add a note',
+      },
       createIcon('message-square-plus', 15),
     );
     noteButton.addEventListener('mousedown', (e) => e.preventDefault());
@@ -497,15 +831,43 @@ export function createPdfView(
     openId = id;
     slots.forEach(drawMarks);
     renderList();
+    const commenting = deps.comments?.();
+    const thread = threadOf(id);
+    /** Where the comment box opens: under the highlight's last line. */
+    const under = () => {
+      const marks = slot.marks.querySelectorAll<HTMLElement>(`.pm-pdf-mark[data-id="${id}"]`);
+      const last = marks[marks.length - 1]?.getBoundingClientRect();
+      return last ? { x: last.left, y: last.bottom + 8 } : { x: 0, y: 0 };
+    };
+    const comment = async () => {
+      if (!commenting) return;
+      closeFloating();
+      if (!thread) return void commenting.ui.composeOnPdf(file, placeOf(a), under());
+      // A resolved thread is opened again to be replied to (the panel hides resolved ones).
+      if (thread.resolved) await commenting.api.setResolved(file, thread.id, false);
+      commenting.ui.showThread(file, thread.id);
+    };
+    // The field of the highlight's note, as it always was: with comments, its thread's first
+    // comment (typing into an empty one starts the thread; emptying it takes a thread of only
+    // that comment away).
+    const first = thread?.comments[0];
     const note = h('textarea', {
       class: 'pm-pdf-note-input',
       rows: 3,
-      placeholder: 'Add a note…',
-      'aria-label': 'Note',
+      placeholder: commenting ? 'Add a comment…' : 'Add a note…',
+      'aria-label': commenting ? 'Comment' : 'Note',
     });
-    note.value = a.note ?? '';
+    note.value = commenting ? (first?.body ?? '') : (a.note ?? '');
+    let saved = note.value;
     const save = () => {
-      if (note.value !== (a.note ?? '')) void store.update(file, id, { note: note.value });
+      if (note.value === saved) return;
+      saved = note.value;
+      if (!commenting) return void store.update(file, id, { note: note.value });
+      const body = note.value.trim();
+      if (thread && first) {
+        if (body) void commenting.api.editComment(file, thread.id, first.id, body);
+        else if (thread.comments.length === 1) void commenting.api.deleteThread(file, thread.id);
+      } else if (body) void commenting.api.addPlacedThread(file, { pdf: placeOf(a) }, body);
     };
     note.addEventListener('blur', save);
     note.addEventListener('keydown', (e) => {
@@ -554,6 +916,43 @@ export function createPdfView(
         ),
       ),
       note,
+      commenting && thread
+        ? h(
+            'div',
+            { class: 'pm-pdf-comments' },
+            // The replies, as they read; they are answered and changed in the panel.
+            ...thread.comments
+              .slice(1)
+              .slice(-3)
+              .map((c) =>
+                h(
+                  'div',
+                  { class: 'pm-pdf-comment' },
+                  h('span', { class: 'pm-pdf-comment-author' }, c.author),
+                  ' ',
+                  c.body,
+                ),
+              ),
+            h(
+              'button',
+              {
+                class: 'pm-pdf-comment-add',
+                type: 'button',
+                title: thread.resolved
+                  ? 'Open the resolved thread again, to reply'
+                  : 'Reply in the comments panel',
+                onclick: () => {
+                  save();
+                  void comment();
+                },
+              },
+              createIcon('message-square', 14),
+              thread.resolved
+                ? ' Reopen'
+                : ` Reply${thread.comments.length > 4 ? ` (${thread.comments.length} comments)` : ''}`,
+            ),
+          )
+        : null,
     );
     const place = () => {
       const marks = slot.marks.querySelectorAll<HTMLElement>(`.pm-pdf-mark[data-id="${id}"]`);
@@ -637,7 +1036,7 @@ export function createPdfView(
           { class: 'pm-pdf-list-item', type: 'button' },
           h('div', { class: 'pm-pdf-list-head' }, dot, `Page ${a.page + 1}`),
           h('div', { class: 'pm-pdf-list-text' }, a.text || '(no text)'),
-          a.note ? h('div', { class: 'pm-pdf-list-note' }, a.note) : null,
+          saidOf(a) ? h('div', { class: 'pm-pdf-list-note' }, saidOf(a)!) : null,
         );
         item.classList.toggle('is-open', a.id === openId);
         item.addEventListener('click', () => {
@@ -663,6 +1062,18 @@ export function createPdfView(
   };
 
   const unload = () => {
+    // Where it is read now, even if scrolled a moment ago.
+    if (remembering && path && slots.length)
+      deps.setPosition(path, {
+        top: Math.round(scroller.scrollTop / scale()),
+        ...(zoom === 'fit' ? {} : { zoom }),
+      });
+    texts.clear();
+    searchGen++;
+    matches = [];
+    current = -1;
+    remembering = false;
+    clearTimeout(rememberTimer);
     generation++;
     closeFloating();
     observer.disconnect();
@@ -688,7 +1099,12 @@ export function createPdfView(
     const gen = generation;
     path = next;
     listOpen = undefined;
-    zoom = typeof state.zoom === 'number' ? state.zoom : 'fit';
+    // Where it was read last, unless told where to go.
+    const last =
+      next && state.top === undefined && !state.subpath && !state.page
+        ? deps.position(next)
+        : undefined;
+    zoom = typeof state.zoom === 'number' ? state.zoom : (last?.zoom ?? 'fit');
     updatePageLabel();
     if (!path) return;
     view.setFile(path);
@@ -739,10 +1155,18 @@ export function createPdfView(
     if (target.page || target.annotation) goTo(target);
     else if (typeof state.top === 'number') scroller.scrollTop = state.top * scale();
     else if (typeof state.page === 'number') goTo({ page: state.page });
+    else if (last) scroller.scrollTop = last.top * scale();
+    remembering = true;
+    // A search that was open goes on in this PDF.
+    if (!searchBox.hidden && searchInput.value.trim()) void runSearch(searchInput.value);
     updatePageLabel();
   };
 
+  const commentsChanged = deps.comments?.()?.api.onDidChange((changed) => {
+    if (changed === path) void refresh();
+  });
   const subs = [
+    ...(commentsChanged ? [commentsChanged] : []),
     store.onDidChange((changed) => {
       if (changed === path) void refresh();
     }),
@@ -788,6 +1212,8 @@ export function createPdfView(
       subs.forEach((s) => s.dispose());
       resize.disconnect();
       clearTimeout(drawTimer);
+      clearTimeout(rememberTimer);
+      clearTimeout(searchTimer);
       clearTimeout(selTimer);
       window.removeEventListener('mouseup', onMouseUp);
       document.removeEventListener('selectionchange', onSelectionChange);

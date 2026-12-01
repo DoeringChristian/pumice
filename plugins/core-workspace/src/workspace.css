@@ -702,6 +702,10 @@ html[data-platform='desktop'][data-os='macos'] .pm-left-toggle {
 html[data-platform='desktop'][data-os='macos'] .pm-right-toggle {
   top: 5px;
 }
+html[data-platform='desktop'][data-os='macos'] .pm-left-toggle,
+html[data-platform='desktop'][data-os='macos'] .pm-right-toggle {
+  -webkit-app-region: no-drag;
+}
 /* The buttons and the toggle are wider than the ribbon: what is next to it at the top moves over. */
 html[data-platform='desktop'][data-os='macos'] .pm-sidebar-left .pm-sidebar-header {
   padding-left: 72px;

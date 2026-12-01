@@ -10,6 +10,7 @@
     "core.workspace": "^0.1.0"
   },
   "optionalDependencies": {
-    "core.links": "^0.1.0"
+    "core.links": "^0.1.0",
+    "core.comments": "^0.1.0"
   }
 }

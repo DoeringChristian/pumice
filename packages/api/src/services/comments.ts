@@ -10,7 +10,22 @@ export interface CommentAnchor {
   start: number;
   /** In a drawing: what the comment is on, instead of text (`exact` is empty then). */
   drawing?: DrawingPlace;
+  /** In a PDF: the highlight the comment is on, instead of text (`exact` is empty then). */
+  pdf?: PdfPlace;
 }
+
+/** What a comment in a PDF is on: one of its highlights. */
+export interface PdfPlace {
+  /** The id of the highlight (an annotation of the PDF). */
+  annotation: string;
+  /** Page index, starting at 0. */
+  page: number;
+  /** The highlighted text, to show with the thread. */
+  label: string;
+}
+
+/** Where a thread that is not on text is: in a drawing, or on a PDF's highlight. */
+export type CommentPlace = { drawing: DrawingPlace } | { pdf: PdfPlace };
 
 /** What a comment in a drawing is on: some of its elements, or an area of it. */
 export interface DrawingPlace {
@@ -58,6 +73,14 @@ export interface CommentsApi {
     body: string,
     author?: string,
   ): Promise<CommentThread>;
+  /** Starts a thread on a place that is not text: in a drawing, or on a PDF's highlight. */
+  addPlacedThread(
+    path: VaultPath,
+    place: CommentPlace,
+    body: string,
+    author?: string,
+    opts?: { draft?: boolean; created?: string },
+  ): Promise<CommentThread>;
   /** Starts a thread on a place in a drawing. */
   addDrawingThread(
     path: VaultPath,
@@ -104,6 +127,13 @@ export interface CommentsUiApi {
   composeOnDrawing(
     path: VaultPath,
     place: DrawingPlace,
+    at: { x: number; y: number },
+    opts?: { onClose?(): void },
+  ): { close(): void };
+  /** The comment box at a point of the window, for a highlight of a PDF (as for a drawing). */
+  composeOnPdf(
+    path: VaultPath,
+    place: PdfPlace,
     at: { x: number; y: number },
     opts?: { onClose?(): void },
   ): { close(): void };

@@ -11,7 +11,7 @@ import {
   Agents,
   agentMention,
   definePlugin,
-  type DrawingPlace,
+  type CommentPlace,
   type LocatedThread,
   type PluginModule,
   type VaultPath,
@@ -177,9 +177,9 @@ export const plugin = definePlugin({
 
     /** The comment box, floating at a point of the window: for a place in a drawing. */
     let floating: { dismiss(keepDraft: boolean): void } | undefined;
-    const composeOnDrawing = (
+    const composeOn = (
       path: VaultPath,
-      place: DrawingPlace,
+      place: CommentPlace,
       at: { x: number; y: number },
       opts: { onClose?(): void } = {},
     ) => {
@@ -193,7 +193,7 @@ export const plugin = definePlugin({
         defaultAgent,
         recipient: (body) => recipient(path, {}, body),
         submit: async (body) => {
-          const thread = await store.addDrawingThread(path, place, body, author());
+          const thread = await store.addPlacedThread(path, place, body, author());
           state.focusThread = thread.id;
           state.fire();
           void showPanel();
@@ -201,7 +201,7 @@ export const plugin = definePlugin({
         },
         saveDraft: (body) =>
           void store
-            .addDrawingThread(path, place, body, author(), { draft: true })
+            .addPlacedThread(path, place, body, author(), { draft: true })
             .then((thread) => {
               state.focusThread = thread.id;
               state.fire();
@@ -235,7 +235,8 @@ export const plugin = definePlugin({
     };
     ctx.register(() => floating?.dismiss(true));
     ctx.provide(CommentsUi, {
-      composeOnDrawing,
+      composeOnDrawing: (path, place, at, opts) => composeOn(path, { drawing: place }, at, opts),
+      composeOnPdf: (path, place, at, opts) => composeOn(path, { pdf: place }, at, opts),
       showThread: (_path, threadId) => {
         state.focusThread = threadId;
         state.fire();
