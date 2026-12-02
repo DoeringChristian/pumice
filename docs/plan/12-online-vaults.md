@@ -1,5 +1,8 @@
 # 12 — Online vaults
 
+**Shelved (2026-12-02).** Pumice stays an Obsidian-like notes app; this is more than it needs.
+Kept for reference only.
+
 A shared vault opened from a server is used **online**: the server holds the files, the window
 shows them and edits them over the connection, and the device keeps no copy (no files, no notes,
 no attachments in IndexedDB or on disk). A cache of opened documents comes later (see the end);

@@ -19,7 +19,7 @@ a first-class Excalidraw integration, desktop + mobile, and real-time collaborat
 | 09  | [Authoring tools & agents](09-authoring-and-agents.md) | Ribbon, tables, comments, copy location, agents (ACP), Excalidraw + LaTeX |
 | 10  | [Vaults and sharing](10-vaults-and-sharing.md)         | Shared vaults in the vault list, opening by link, sharing                 |
 | 11  | [Agent sessions on the server](11-agent-sessions.md)   | Agents and their conversations kept by a served folder's server           |
-| 12  | [Online vaults](12-online-vaults.md)                   | Shared vaults used over the connection, no copy on the device             |
+| 12  | [Online vaults](12-online-vaults.md)                   | Shelved: shared vaults used over the connection, no copy on the device    |
 |     | [Queue](queue.md)                                      | Features to add when there is time                                        |
 
 ## Decisions
