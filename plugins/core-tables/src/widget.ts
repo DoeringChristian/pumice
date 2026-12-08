@@ -31,7 +31,7 @@ import {
   type TableModel,
   drawnFor,
 } from '@pumice/api';
-import { createIcon } from '@pumice/ui';
+import { createIcon, windowBlurred } from '@pumice/ui';
 import { yUndoManagerKeymap } from 'y-codemirror.next';
 
 export interface TableDeps {
@@ -676,6 +676,8 @@ function attachEvents(root: HTMLElement, view: EditorView, deps: TableDeps): voi
     root.classList.add('is-editing');
   });
   root.addEventListener('focusout', (e) => {
+    // Another app switched to: the cell stays as it is, caret and all, for when it comes back.
+    if (windowBlurred(e.target)) return;
     const cell = cellOf(e.target);
     if (cell) {
       delete cell.dataset.editing;

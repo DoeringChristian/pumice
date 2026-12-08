@@ -10,6 +10,7 @@ import { completionStatus } from '@codemirror/autocomplete';
 import { syntaxTree } from '@codemirror/language';
 import type { SyntaxNodeRef, TreeCursor } from '@lezer/common';
 import {
+  EditorSelection,
   EditorState as EditorStateClass,
   Facet,
   Prec,
@@ -75,7 +76,7 @@ import {
 import { drawnHeights, heightAt } from './heights';
 import { typedInlineMathAt, withCaret } from './tex';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { calloutStyle, createIcon } from '@pumice/ui';
+import { calloutStyle, createIcon, windowBlurred } from '@pumice/ui';
 
 /**
  * Media (a picture, a video, a drawing, a frame) is one element in the text: the cursor steps
@@ -881,7 +882,8 @@ function labelChip(view: EditorView, id: string, rename: (name: string) => void)
       if (keep && name && name !== id) rename(name);
     };
     input.addEventListener('input', fit);
-    input.addEventListener('blur', () => finish(true));
+    // (Not when only another app was switched to: still editing when it comes back.)
+    input.addEventListener('blur', () => windowBlurred(input) || finish(true));
     // The keys are the field's, not the editor's.
     for (const type of [
       'keydown',
@@ -1272,13 +1274,19 @@ class EmbedWidget extends WidgetType {
       const line = view.state.doc.lineAt(view.posAtDOM(host));
       const media = mediaAt(line.text, view.posAtDOM(host) - line.from);
       if (!media) return [];
-      // (A height it has stays, unless the two only said its proportions: `|300x200`.)
+      // (A height it has stays; two plain numbers, `|300x200`, are its proportions: see below.)
       const { h, w } = media.size;
       const keeps = h && (h.unit || w?.unit || /\.html?$/i.test(media.target));
       const height = size.height ?? (keep && keeps ? `${h.value}${h.unit || 'px'}` : undefined);
+      // (Proportions it was given, `300x200`, stay.)
+      const ratio =
+        !height && w && h && !w.unit && !h.unit && w.value > 0 && h.value > 0
+          ? w.value / h.value
+          : undefined;
       return mediaSizeChanges(line.text, media, {
         width: size.width,
         ...(height ? { height } : {}),
+        ...(ratio ? { ratio } : {}),
       }).map((c) => ({ ...c, from: line.from + c.from, to: line.from + c.to }));
     };
     const resize = (size: Size, row: Array<{ host: HTMLElement; width: number }> = []) => {
@@ -1287,7 +1295,16 @@ class EmbedWidget extends WidgetType {
         // The others on its line, whose widths changed with it (a height one has stays).
         ...row.flatMap((o) => sizeChanges(o.host, { width: o.width }, true)),
       ];
-      if (changes.length) view.dispatch({ changes, userEvent: 'input.resize' });
+      if (!changes.length) return;
+      // A cursor right behind a picture (where it is after pasting one) goes behind the width
+      // written there too: left in front of it, Enter would split the width off the picture,
+      // and a picture pasted there would take it over.
+      const set = view.state.changes(changes);
+      view.dispatch({
+        changes: set,
+        selection: view.state.selection.map(set, 1),
+        userEvent: 'input.resize',
+      });
     };
     if (reader) {
       const drawn = reader
@@ -2779,26 +2796,64 @@ const formulaArrows = Prec.high(
 );
 
 /**
- * A click beside a line of media, left of its first element or right of its last, puts the
- * cursor at that end of the line (the browser would put it where the elements meet, or into a
- * caption).
+ * Where a press beside a line of media, left of its first element or right of its last, puts the
+ * cursor: at that end of the line (the browser would put it where the elements meet, or into a
+ * caption). `undefined` elsewhere.
  */
-const clickBesideMedia = Prec.high(
+function besideMedia(view: EditorView, e: MouseEvent): number | undefined {
+  if ((e.target as HTMLElement).closest?.('.cm-pm-embed, .cm-pm-block')) return undefined;
+  const block = view.lineBlockAtHeight(e.clientY - view.documentTop);
+  const line = view.state.doc.lineAt(block.from);
+  if (!mediaOnly(view, line)) return undefined;
+  const shown = embedsOn(view, line)
+    .map((span) => mediaElement(view, span)?.getBoundingClientRect())
+    .filter((r): r is DOMRect => !!r && r.width > 0);
+  if (!shown.length) return undefined;
+  const left = Math.min(...shown.map((r) => r.left));
+  const right = Math.max(...shown.map((r) => r.right));
+  // (A press in the margin comes as one at the text's left edge: see `MarkdownView`.)
+  return e.clientX <= left + 2 ? line.from : e.clientX >= right - 2 ? line.to : undefined;
+}
+
+/**
+ * A press beside a line of media starts there (see `besideMedia`), and dragging from it selects
+ * as from any other place: over the media to the other side, or to other lines.
+ */
+const pressBesideMedia = EditorView.mouseSelectionStyle.of((view, e) => {
+  if (e.button !== 0 || e.shiftKey || e.detail > 1) return null;
+  let start = besideMedia(view, e);
+  if (start === undefined) return null;
+  return {
+    get(now) {
+      const head =
+        besideMedia(view, now) ?? view.posAtCoords({ x: now.clientX, y: now.clientY }, false);
+      return EditorSelection.single(start!, head);
+    },
+    update(update) {
+      start = update.changes.mapPos(start!);
+      return false;
+    },
+  };
+});
+
+/** When the last touch was, per editor. */
+const touchedAt = new WeakMap<EditorView, number>();
+
+/**
+ * A tap beside a line of media: CodeMirror leaves the press that follows a touch to the browser
+ * (it does not ask `pressBesideMedia`), so it is placed here.
+ */
+const tapBesideMedia = Prec.high(
   EditorView.domEventHandlers({
+    touchstart(_e, view) {
+      touchedAt.set(view, Date.now());
+      return false;
+    },
     mousedown(e, view) {
+      // (The same two seconds as CodeMirror's.)
+      if ((touchedAt.get(view) ?? 0) <= Date.now() - 2000) return false;
       if (e.button !== 0 || e.shiftKey || e.detail > 1) return false;
-      if ((e.target as HTMLElement).closest?.('.cm-pm-embed, .cm-pm-block')) return false;
-      const block = view.lineBlockAtHeight(e.clientY - view.documentTop);
-      const line = view.state.doc.lineAt(block.from);
-      if (!mediaOnly(view, line)) return false;
-      const shown = embedsOn(view, line)
-        .map((span) => mediaElement(view, span)?.getBoundingClientRect())
-        .filter((r): r is DOMRect => !!r && r.width > 0);
-      if (!shown.length) return false;
-      const left = Math.min(...shown.map((r) => r.left));
-      const right = Math.max(...shown.map((r) => r.right));
-      // (A press in the margin comes as one at the text's left edge: see `MarkdownView`.)
-      const at = e.clientX <= left + 2 ? line.from : e.clientX >= right - 2 ? line.to : undefined;
+      const at = besideMedia(view, e);
       if (at === undefined) return false;
       e.preventDefault();
       view.dispatch({ selection: { anchor: at }, userEvent: 'select.pointer' });
@@ -2807,6 +2862,8 @@ const clickBesideMedia = Prec.high(
     },
   }),
 );
+
+const clickBesideMedia: Extension = [pressBesideMedia, tapBesideMedia];
 
 export const livePreview: Extension = [
   clickBesideMedia,

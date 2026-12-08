@@ -1,7 +1,7 @@
 import type { ContentBlock, ToolCallContent } from '@agentclientprotocol/sdk';
 import type { MarkdownSyntaxApi, MenuEntry, VaultPath, WorkspaceApi } from '@pumice/api';
 import { dollarMath, linkReferences, localLinks, type PlaceOpener } from './references';
-import { button, createIcon, h } from '@pumice/ui';
+import { button, createIcon, h, windowBlurred } from '@pumice/ui';
 import { age, type ChatSummary } from './chats';
 import type { AgentChange } from './ledger';
 import {
@@ -496,6 +496,8 @@ export function renderAgentPanel(
               // The menu "Rename" was picked from takes the focus back once: stay in the box.
               const born = Date.now();
               box.addEventListener('blur', () => {
+                // (Another app switched to: still renaming when it comes back.)
+                if (windowBlurred(box)) return;
                 if (Date.now() - born < 300) setTimeout(() => box.focus(), 30);
                 else done(true);
               });

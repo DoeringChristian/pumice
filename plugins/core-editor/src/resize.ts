@@ -107,27 +107,38 @@ const written = (width: number, line: number): number =>
 const ROW_GAP = 12;
 
 /**
- * The widths at which a dragged picture of a row is as high as one of the others. `max`: the
- * width of the line; `aspect`: width by height; `others`: what else is on the line, each with
- * the share it has of what the dragged one leaves (they give way in those proportions).
+ * The width at which picture `i` of a row is as high as picture `i + 1`, the two sharing
+ * `total` between them (pixels, as `rowLayout` takes them: the space to the next counted to
+ * each), the others keeping theirs. Found on the row as it is laid out, so it holds whether the
+ * row fills the line or not. Undefined if they cannot be as high within `[least, total - least]`.
  */
-export function sameHeightWidths(
-  max: number,
-  aspect: number,
-  others: Array<{ share: number; aspect?: number }>,
-): number[] {
-  const n = others.length + 1;
-  // What a picture is narrower than the room it takes: its part of the gaps.
-  const c = ROW_GAP - ROW_GAP / n;
-  const total = others.reduce((sum, o) => sum + o.share, 0);
-  if (!(aspect > 0) || !(total > 0)) return [];
-  return others.flatMap((o) => {
-    if (!o.aspect || !(o.aspect > 0)) return [];
-    const k = o.share / total;
-    // (w - c) / aspect = ((max - w) k - c) / o.aspect, for w.
-    const w = (max * k * aspect + c * (o.aspect - aspect)) / (o.aspect + k * aspect);
-    return w > 0 && w < max ? [w] : [];
-  });
+export function sameHeightWidth(
+  widths: number[],
+  i: number,
+  total: number,
+  aspects: [number, number],
+  line: number,
+  least = 40,
+): number | undefined {
+  const [a, b] = aspects;
+  if (!(a > 0) || !(b > 0) || i + 1 >= widths.length) return undefined;
+  const diff = (w: number) => {
+    const drawn = rowLayout(
+      widths.map((x, k) => (k === i ? w : k === i + 1 ? total - w : x)),
+      line,
+    );
+    return drawn[i]! / a - drawn[i + 1]! / b;
+  };
+  let lo = least;
+  let hi = total - least;
+  if (!(lo < hi) || diff(lo) > 0 || diff(hi) < 0) return undefined;
+  // (The first grows and the second shrinks with `w`: one place where they are as high.)
+  for (let n = 0; n < 40; n++) {
+    const mid = (lo + hi) / 2;
+    if (diff(mid) < 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 /**
@@ -166,8 +177,25 @@ function shareOf(host: HTMLElement): number | undefined {
 function writtenWidth(host: HTMLElement, line: number, count: number): number {
   const share = shareOf(host);
   if (share !== undefined) return share * TEXT_WIDTH;
-  const room = host.getBoundingClientRect().width + (ROW_GAP * (count - 1)) / count;
-  return (room / line) * TEXT_WIDTH;
+  return drawnWidth(host, line, count);
+}
+
+/** The room an embed of a row is drawn with (`TEXT_WIDTH` units, its part of the gaps counted). */
+function drawnWidth(host: HTMLElement, line: number, count: number): number {
+  const box = (host.closest<HTMLElement>('.cm-pm-figure') ?? host).getBoundingClientRect();
+  return ((box.width + (ROW_GAP * (count - 1)) / count) / line) * TEXT_WIDTH;
+}
+
+/**
+ * The widths the embeds of a row have (`TEXT_WIDTH` units), what a drag goes on from: those
+ * written, or, when they add up to more than the line (lines of pictures joined, each with its
+ * width), the room each is drawn with: the row is drawn shrunk to the line (see the style sheet).
+ */
+function rowWidths(mates: HTMLElement[], line: number): { widths: number[]; drawn: boolean } {
+  const written = mates.map((m) => writtenWidth(m, line, mates.length));
+  if (written.reduce((t, w) => t + w, 0) <= TEXT_WIDTH + 1)
+    return { widths: written, drawn: false };
+  return { widths: mates.map((m) => drawnWidth(m, line, mates.length)), drawn: true };
 }
 
 /**
@@ -323,7 +351,7 @@ export function attachResizeHandle(
   let before: { sized: boolean; width: string } | undefined;
   /** The others on its line: what share of the line each has, and how it stood. */
   /** The others of its row, which keep their widths (`TEXT_WIDTH` units). */
-  let rest: Array<{ host: HTMLElement; width: number }> = [];
+  let rest: Array<{ host: HTMLElement; width: number; write: boolean }> = [];
   let row: Array<{
     host: HTMLElement;
     target: HTMLElement | null;
@@ -373,13 +401,19 @@ export function attachResizeHandle(
     const mates = rowOf(host);
     const next = mates[mates.indexOf(host) + 1];
     const line = textWidthOf(host);
+    const { widths, drawn } = rowWidths(mates, line);
+    const widthOf = (m: HTMLElement) => widths[mates.indexOf(m)]!;
+    if (mates.length > 1) start.width = (widthOf(host) / TEXT_WIDTH) * line;
     rest = mates
       .filter((m) => m !== host && m !== next)
-      .map((m) => ({ host: m, width: writtenWidth(m, line, mates.length) }));
-    if (next)
-      start.total = Math.round(
-        writtenWidth(host, line, mates.length) + writtenWidth(next, line, mates.length),
-      );
+      .map((m) => ({
+        host: m,
+        width: widthOf(m),
+        // What has a width of its own keeps it as written (with its proportions), unless the
+        // row was too wide for the line and is written as it was drawn.
+        write: drawn || !m.classList.contains('is-sized'),
+      }));
+    if (next) start.total = Math.round(widthOf(host) + widthOf(next));
     row = (next ? [next] : []).map((m) => {
       const t = m.querySelector<HTMLElement>(SELECTOR);
       return {
@@ -418,12 +452,25 @@ export function attachResizeHandle(
     let snap = e.altKey ? undefined : snapWidth(free, line);
     // In a row also to where it is as high as one of the others (the nearer snap holds).
     if (!e.altKey && row.length && !isFrame && start.aspect) {
-      for (const w of sameHeightWidths(max, start.aspect, row)) {
-        const limit = max - row.length * ROW_MIN;
-        if (w > limit || Math.abs(w - free) > 14) continue;
+      const hosts = rowOf(host);
+      const at = hosts.indexOf(host);
+      const other = row[0]!;
+      const w =
+        other.aspect && hosts[at + 1] === other.host
+          ? sameHeightWidth(
+              hosts.map((h) =>
+                h === host ? 0 : ((rest.find((o) => o.host === h)?.width ?? 0) / TEXT_WIDTH) * line,
+              ),
+              at,
+              max,
+              [start.aspect, other.aspect],
+              lineRoom(host),
+              ROW_MIN,
+            )
+          : undefined;
+      if (w !== undefined && Math.abs(w - free) <= 14)
         if (!snap || Math.abs(w - free) <= Math.abs(snap.width - free))
           snap = { name: 'same height', width: w };
-      }
     }
     const width = Math.round(snap?.width ?? free);
     // In a row the room it takes follows the drag, so it shows as it will be when let go.
@@ -472,10 +519,12 @@ export function attachResizeHandle(
     label.remove();
     if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
     if (size && e.type === 'pointerup')
-      commit(
-        size,
-        row.filter((o) => o.width > 0).map((o) => ({ host: o.host, width: o.width })),
-      );
+      commit(size, [
+        ...row.filter((o) => o.width > 0).map((o) => ({ host: o.host, width: o.width })),
+        // The others keep the room they had, also those without a width (which would
+        // otherwise be laid out anew, and move the rest).
+        ...rest.filter((o) => o.write).map((o) => ({ host: o.host, width: Math.round(o.width) })),
+      ]);
     else if (before) {
       for (const o of row) {
         o.host.classList.toggle('is-sized', o.sized);
@@ -563,8 +612,9 @@ function attachRowHandle(
     e.stopPropagation();
     const mates = rowOf(host);
     const line = textWidthOf(host);
-    const items = mates.map((m) => {
-      const width = writtenWidth(m, line, mates.length);
+    const { widths } = rowWidths(mates, line);
+    const items = mates.map((m, i) => {
+      const width = widths[i]!;
       return {
         host: m,
         target: m.querySelector<HTMLElement>(SELECTOR),

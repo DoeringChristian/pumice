@@ -26,6 +26,19 @@ import {
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
+/** Space between a floating box and what it points at, or the edge of the view. */
+const FLOAT_GAP = 6;
+
+/** The box around boxes on the screen. */
+function around(rects: DOMRect[]): DOMRect | undefined {
+  if (!rects.length) return undefined;
+  const left = Math.min(...rects.map((r) => r.left));
+  const top = Math.min(...rects.map((r) => r.top));
+  const right = Math.max(...rects.map((r) => r.right));
+  const bottom = Math.max(...rects.map((r) => r.bottom));
+  return new DOMRect(left, top, right - left, bottom - top);
+}
+
 export interface PdfViewDeps {
   vault: VaultApi;
   workspace: WorkspaceApi;
@@ -655,6 +668,7 @@ export function createPdfView(
   const closeFloating = () => {
     floating?.remove();
     floating = undefined;
+    floatingAt = undefined;
     if (openId) {
       openId = undefined;
       slots.forEach(drawMarks);
@@ -662,15 +676,41 @@ export function createPdfView(
     }
   };
 
-  /** Places a floating box under a point of the page column (in screen coordinates). */
-  const float = (el: HTMLElement, x: number, y: number) => {
+  /** What the floating box points at, on the screen (asked again after each scroll). */
+  let floatingAt: (() => DOMRect | undefined) | undefined;
+
+  /**
+   * Puts the floating box where it can be seen, as PDF readers do (Zotero's, for one): under
+   * what it points at and centred on it, above it when there is no room below, and always
+   * inside the part of the view that shows, also when zoomed in and what it points at is partly
+   * or wholly out of view (it then waits at the edge).
+   */
+  const placeFloating = () => {
+    const el = floating;
+    const at = floatingAt?.();
+    if (!el || !at || (!at.width && !at.height)) return;
+    const view = scroller.getBoundingClientRect();
+    const [minX, minY] = [view.left + FLOAT_GAP, view.top + FLOAT_GAP];
+    const maxX = view.left + scroller.clientWidth - el.offsetWidth - FLOAT_GAP;
+    const maxY = view.top + scroller.clientHeight - el.offsetHeight - FLOAT_GAP;
+    let top = at.bottom + FLOAT_GAP;
+    const above = at.top - FLOAT_GAP - el.offsetHeight;
+    if (top > maxY && above >= minY) top = above;
+    const left = Math.max(minX, Math.min(at.left + at.width / 2 - el.offsetWidth / 2, maxX));
+    top = Math.max(minY, Math.min(top, maxY));
+    const origin = pagesEl.getBoundingClientRect();
+    el.style.left = `${left - origin.left}px`;
+    el.style.top = `${top - origin.top}px`;
+  };
+  scroller.addEventListener('scroll', placeFloating, { passive: true });
+
+  /** Shows a floating box by what `at` gives (see placeFloating). */
+  const float = (el: HTMLElement, at: () => DOMRect | undefined) => {
     floating?.remove();
     floating = el;
-    const origin = pagesEl.getBoundingClientRect();
+    floatingAt = at;
     pagesEl.append(el);
-    const left = Math.max(4, Math.min(x - origin.left, pagesEl.clientWidth - el.offsetWidth - 4));
-    el.style.left = `${left}px`;
-    el.style.top = `${y - origin.top + 6}px`;
+    placeFloating();
   };
 
   const swatches = (current: string | undefined, pick: (color: string) => void) =>
@@ -696,14 +736,13 @@ export function createPdfView(
     const range = sel.getRangeAt(0);
     if (!pagesEl.contains(range.commonAncestorContainer)) return [];
     const s = scale();
-    const parts: Array<{ slot: Slot; boxes: Box[]; text: string; end: DOMRect }> = [];
+    const parts: Array<{ slot: Slot; boxes: Box[]; text: string }> = [];
     for (const slot of slots) {
       const layer = slot.el.querySelector('.pm-pdf-text');
       if (!layer || !slot.viewport || !range.intersectsNode(layer)) continue;
       const origin = slot.el.getBoundingClientRect();
       const boxes: Box[] = [];
       let text = '';
-      let end: DOMRect | undefined;
       const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!range.intersectsNode(node)) continue;
@@ -718,7 +757,6 @@ export function createPdfView(
         text += (text && (isBreak || !/\s$/.test(text)) && !/^\s/.test(piece) ? ' ' : '') + piece;
         for (const r of part.getClientRects()) {
           if (r.width < 1 || r.height < 1) continue;
-          end = r;
           boxes.push({
             left: (r.left - origin.left) / s,
             top: (r.top - origin.top) / s,
@@ -728,7 +766,7 @@ export function createPdfView(
         }
       }
       const merged = mergeBoxes(boxes);
-      if (merged.length && end) parts.push({ slot, boxes: merged, text: tidyText(text), end });
+      if (merged.length) parts.push({ slot, boxes: merged, text: tidyText(text) });
     }
     return parts;
   };
@@ -796,8 +834,9 @@ export function createPdfView(
       noteButton,
       copy,
     );
-    const end = parts[parts.length - 1]!.end;
-    float(barEl, end.right - 40, end.bottom);
+    // (The selection as it is now; a copy, so that the box keeps to it while it stays.)
+    const range = document.getSelection()!.getRangeAt(0).cloneRange();
+    float(barEl, () => range.getBoundingClientRect());
   };
 
   const copyQuote = async (text: string, subpath: string) => {
@@ -954,11 +993,14 @@ export function createPdfView(
           )
         : null,
     );
-    const place = () => {
-      const marks = slot.marks.querySelectorAll<HTMLElement>(`.pm-pdf-mark[data-id="${id}"]`);
-      const last = marks[marks.length - 1]?.getBoundingClientRect();
-      if (last) float(box, last.left, last.bottom);
-    };
+    const place = () =>
+      float(box, () =>
+        around(
+          [...slot.marks.querySelectorAll<HTMLElement>(`.pm-pdf-mark[data-id="${id}"]`)].map((m) =>
+            m.getBoundingClientRect(),
+          ),
+        ),
+      );
     if (slot.viewport) place();
     else void show(slot).then(place);
     if (focusNote) requestAnimationFrame(() => note.focus());

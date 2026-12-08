@@ -11,7 +11,7 @@ import {
   type TextChange,
   type VaultPath,
 } from '@pumice/api';
-import { createIcon, debounce, h } from '@pumice/ui';
+import { createIcon, debounce, h, windowBlurred } from '@pumice/ui';
 import '@pumice/ui/panel.css';
 import manifestJson from '../manifest.json';
 import './properties.css';
@@ -131,7 +131,10 @@ export const plugin = definePlugin({
                   input.blur();
                 }
               });
-              input.addEventListener('blur', () => setTimeout(render, 0));
+              input.addEventListener('blur', () => {
+                // (Not when only another app was switched to.)
+                if (!windowBlurred(input)) setTimeout(render, 0);
+              });
               const remove = h(
                 'button',
                 {

@@ -147,12 +147,13 @@ const percent = (width: number) => `${+((width / TEXT_WIDTH) * 100).toFixed(1)}%
  * Writes a size into the attributes of what is embedded: `{width=50%}`. One that is written in
  * its caption (`|300`) goes. `width` is in the note's measure (350 is half of the text), `height`
  * in pixels
- * (or as it is written, `3cm`); without a height it keeps its proportions.
+ * (or as it is written, `3cm`); without a height it keeps its proportions. `ratio` (width by
+ * height) keeps proportions it was given: both are then written as plain numbers.
  */
 export function mediaSizeChanges(
   line: string,
   media: MediaText,
-  size: { width: number; height?: number | string },
+  size: { width: number; height?: number | string; ratio?: number },
 ): LineChange[] {
   const block = line.slice(media.end, media.to);
   const rest = block
@@ -161,8 +162,15 @@ export function mediaSizeChanges(
     .replace(/\s+/g, ' ')
     .trim();
   const tall = typeof size.height === 'number' ? `${Math.round(size.height)}px` : size.height;
-  const height = tall ? ` height=${tall}` : '';
-  const insert = `{${rest ? `${rest} ` : ''}width=${percent(size.width)}${height}}`;
+  // Proportions of its own (`300x200`) are written as two plain numbers, which keep them.
+  const ratio = size.ratio && size.ratio > 0 && !tall ? size.ratio : undefined;
+  const width = ratio ? `${Math.round(size.width)}` : percent(size.width);
+  const height = ratio
+    ? ` height=${Math.max(1, Math.round(size.width / ratio))}`
+    : tall
+      ? ` height=${tall}`
+      : '';
+  const insert = `{${rest ? `${rest} ` : ''}width=${width}${height}}`;
   const changes: LineChange[] = [];
   if (insert !== block) changes.push({ from: media.end, to: media.to, insert });
   // The bar (and an alias that was nothing but a size) with it.

@@ -111,3 +111,16 @@ describe('figures', () => {
     expect(referableItems(text).map((i) => i.ordinal)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 });
+
+describe('proportions given to a picture', () => {
+  it('stay when it is resized: both written as plain numbers', () => {
+    const line = '![[a.png|300x200]]';
+    const next = apply(
+      line,
+      mediaSizeChanges(line, mediaIn(line)[0]!, { width: 210, ratio: 300 / 200 }),
+    );
+    expect(next).toBe('![[a.png]]{width=210 height=140}');
+    const size = mediaIn(next)[0]!.size;
+    expect([size.w?.value, size.w?.unit, size.h?.value, size.h?.unit]).toEqual([210, '', 140, '']);
+  });
+});

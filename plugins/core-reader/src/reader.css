@@ -311,17 +311,20 @@ audio.pm-embed-media {
 
 /* Several embeds on one line of the editor, or in one paragraph of a rendered note, stand beside
    each other: pictures, videos, frames, notes. Those with a width keep it, the others share the
-   remaining space; too many wrap. */
+   remaining space. A row is always one row: when the widths add up to more than the line (lines
+   of pictures joined, each with its width), all of them are shrunk in proportion. */
 :is(.pm-markdown-page .cm-line, .pm-rendered p):has(> .pm-embed-box ~ .pm-embed-box) {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-start;
   gap: 12px;
 }
+/* (Those without a width start from some room of their own, so that they keep a share when the
+   others fill the line.) */
 :is(.pm-markdown-page .cm-line, .pm-rendered p):has(> .pm-embed-box ~ .pm-embed-box)
   > .pm-embed-box {
-  flex: 1 1 0;
-  min-width: min(160px, 100%);
+  flex: 1 1 160px;
+  min-width: 0;
 }
 .pm-rendered p:has(> .pm-embed-box ~ .pm-embed-box) > .pm-embed-box {
   margin: 0;

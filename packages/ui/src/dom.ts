@@ -126,3 +126,12 @@ export function button(
     text,
   );
 }
+
+/**
+ * Whether a `blur` or `focusout` of `el` only means that the window lost the focus (another app
+ * was switched to): `el` stays the page's focused element and gets the focus back with the
+ * window, so a field being edited stays as it is. (Focus moved within the page leaves it.)
+ */
+export function windowBlurred(el: EventTarget | null): boolean {
+  return typeof document !== 'undefined' && el !== null && document.activeElement === el;
+}

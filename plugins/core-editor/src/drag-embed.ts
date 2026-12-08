@@ -249,7 +249,8 @@ export function embedDrag(
               Math.min(pos, range.from),
               Math.max(pos, range.to),
             );
-            if (gap.replace(view.state.doc.sliceString(range.from, range.to), '').trim() === '')
+            // (Only spaces between them: one line apart is not beside.)
+            if (/^[ \t]*$/.test(gap.replace(view.state.doc.sliceString(range.from, range.to), '')))
               return null;
             return { pos, how: 'inline' as const, edge: after ? box.right : box.left, box };
           }

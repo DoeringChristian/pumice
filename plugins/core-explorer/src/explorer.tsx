@@ -256,9 +256,12 @@ export function Explorer({ vault, workspace, settings, storage, actions }: Props
               else void addOutside([...e.dataTransfer.files], folder);
             }}
             onClick={(e) => {
+              // (The second click of a double click renames, below: it does not toggle again.)
+              if (e.detail > 1) return;
               if (isFolder) toggle(entry.path);
               else void workspace.openFile(entry.path, { newTab: e.metaKey || e.ctrlKey });
             }}
+            onDoubleClick={() => actions.rename(entry)}
             onAuxClick={(e) => {
               if (e.button === 1 && !isFolder)
                 void workspace.openFile(entry.path, { newTab: true });

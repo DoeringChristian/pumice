@@ -1,6 +1,6 @@
 import { embedSizeCss, parseEmbedSize, parseImageAttributes, withAliasSize } from '@pumice/api';
 import { describe, expect, it } from 'vitest';
-import { blockSizeEdit, embedAt, sameHeightWidths, snapWidth, rowLayout } from '../src/resize';
+import { blockSizeEdit, embedAt, sameHeightWidth, snapWidth, rowLayout } from '../src/resize';
 
 describe('embed sizes', () => {
   it('reads them back, also after a caption', () => {
@@ -108,39 +108,32 @@ describe('the caption of a frame block', () => {
   });
 });
 
-describe('the width at which a picture of a row is as high as another', () => {
-  // How high each is drawn: the room it has, less its part of the gaps, by its proportions.
-  const heights = (
-    max: number,
-    w: number,
-    aspect: number,
-    others: { share: number; aspect: number }[],
-  ) => {
-    const c = 12 - 12 / (others.length + 1);
-    const total = others.reduce((s, o) => s + o.share, 0);
-    return [(w - c) / aspect, ...others.map((o) => (((max - w) * o.share) / total - c) / o.aspect)];
-  };
-  it('is half the line for two of the same proportions', () => {
-    expect(sameHeightWidths(700, 1.5, [{ share: 1, aspect: 1.5 }])[0]).toBeCloseTo(350);
+describe('the width at which a picture of a row is as high as the next', () => {
+  /** How high each of a row is drawn, laid out as the style sheet does. */
+  const heights = (widths: number[], aspects: number[], line = 700) =>
+    rowLayout(widths, line).map((w, k) => w / aspects[k]!);
+  it('is half the row for two of the same proportions', () => {
+    expect(sameHeightWidth([0, 0], 0, 700, [1.5, 1.5], 700)).toBeCloseTo(350);
   });
   it('gives the wider picture more room', () => {
-    const others = [{ share: 300, aspect: 16 / 9 }];
-    const [w] = sameHeightWidths(700, 4 / 3, others);
+    const w = sameHeightWidth([0, 0], 0, 700, [4 / 3, 16 / 9], 700)!;
     expect(w).toBeLessThan(350);
-    const [mine, other] = heights(700, w!, 4 / 3, others);
-    expect(mine).toBeCloseTo(other!);
+    const [a, b] = heights([w, 700 - w], [4 / 3, 16 / 9]);
+    expect(a).toBeCloseTo(b!);
   });
-  it('finds one for each of the others, and none for what has no proportions', () => {
-    const others = [{ share: 200, aspect: 1 }, { share: 300, aspect: 2 }, { share: 100 }];
-    const found = sameHeightWidths(700, 1.5, others);
-    expect(found).toHaveLength(2);
-    const full = others.map((o) => ({ share: o.share, aspect: o.aspect ?? 1 }));
-    expect(heights(700, found[0]!, 1.5, full)[0]).toBeCloseTo(
-      heights(700, found[0]!, 1.5, full)[1]!,
-    );
-    expect(heights(700, found[1]!, 1.5, full)[0]).toBeCloseTo(
-      heights(700, found[1]!, 1.5, full)[2]!,
-    );
+  it('holds in a row that does not fill the line (drawn at full width, no gap taken)', () => {
+    const w = sameHeightWidth([0, 0], 0, 420, [1, 2], 700)!;
+    const [a, b] = heights([w, 420 - w], [1, 2]);
+    expect(a).toBeCloseTo(b!);
+  });
+  it('holds with others in the row, which keep their widths', () => {
+    const w = sameHeightWidth([200, 0, 0], 1, 500, [1.5, 0.5], 700)!;
+    const [, a, b] = heights([200, w, 500 - w], [1, 1.5, 0.5]);
+    expect(a).toBeCloseTo(b!);
+  });
+  it('is none where they cannot be as high', () => {
+    expect(sameHeightWidth([0, 0], 0, 700, [100, 0.01], 700, 40)).toBeUndefined();
+    expect(sameHeightWidth([0, 0], 0, 700, [1, 0], 700)).toBeUndefined();
   });
 });
 
