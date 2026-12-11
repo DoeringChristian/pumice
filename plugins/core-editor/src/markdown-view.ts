@@ -2,15 +2,10 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { changeMarks, type ChangeTracker } from './changes';
 import { sectionFolding } from './folding';
-import { listEditing } from './lists';
+import { continueListItem, listEditing } from './lists';
 import { quoteEditing } from './quotes';
 import { texHighlighting } from './tex';
-import {
-  commonmarkLanguage,
-  deleteMarkupBackward,
-  insertNewlineContinueMarkupCommand,
-  markdown,
-} from '@codemirror/lang-markdown';
+import { commonmarkLanguage, deleteMarkupBackward, markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
@@ -635,9 +630,8 @@ export class MarkdownView implements ViewInstance {
           ...yUndoManagerKeymap,
           ...closeBracketsKeymap,
           ...searchKeymap,
-          // Enter on an empty list item ends the list at once (the library's own first makes
-          // the list a loose one, with an empty line between its items, when it is the second).
-          { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
+          // The next item directly below, and an empty item ends the list (see there).
+          { key: 'Enter', run: continueListItem },
           { key: 'Backspace', run: deleteMarkupBackward },
           ...defaultKeymap,
           indentWithTab,

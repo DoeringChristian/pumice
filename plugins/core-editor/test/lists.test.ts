@@ -3,6 +3,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import {
+  continueListItem,
   continuationIndent,
   deleteListMark,
   markerStart,
@@ -141,5 +142,39 @@ describe('Backspace behind the marks of an item', () => {
     expect(back('- [ ] t|ask')).toBeNull();
     expect(back('-| a')).toBeNull();
     expect(back('plain |')).toBeNull();
+  });
+});
+
+describe('Enter in a list', () => {
+  /** Enter at `|`: the text after, with `|` where the cursor is. */
+  const enter = (text: string) => {
+    const at = text.indexOf('|');
+    let state = EditorState.create({
+      doc: text.replace('|', ''),
+      selection: { anchor: at },
+      extensions: [markdown()],
+    });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    const ran = continueListItem({ state, dispatch: (tr) => (state = tr.state) });
+    const head = state.selection.main.head;
+    const doc = state.doc.toString();
+    return ran ? doc.slice(0, head) + '|' + doc.slice(head) : null;
+  };
+
+  it('puts the next item directly below, also when the items are apart', () => {
+    expect(enter('1. one\n2. two|')).toBe('1. one\n2. two\n3. |');
+    expect(enter('1. one\n\n2. two|\n\nAfter')).toBe('1. one\n\n2. two\n3. |\n\nAfter');
+    expect(enter('1. one|\n\n2. two')).toBe('1. one\n2. |\n\n3. two');
+    expect(enter('- one\n\n- two|')).toBe('- one\n\n- two\n- |');
+    expect(enter('1. one\n\n   1. sub|\n\n2. two')).toBe('1. one\n\n   1. sub\n   2. |\n\n2. two');
+  });
+
+  it('ends the list on an empty item', () => {
+    expect(enter('1. one\n2. |')).toBe('1. one\n|');
+    expect(enter('- one\n\n- |')).toBe('- one\n\n|');
+  });
+
+  it('continues a quote as before', () => {
+    expect(enter('> one|')).toBe('> one\n> |');
   });
 });

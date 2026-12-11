@@ -1,14 +1,56 @@
+import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import {
   EditorSelection,
   EditorState,
   Prec,
+  Text,
   type Extension,
+  type StateCommand,
+  type Transaction,
   type TransactionSpec,
 } from '@codemirror/state';
 import { ViewPlugin, keymap, type EditorView, type ViewUpdate } from '@codemirror/view';
 
 /** Editing lists: a new line within an item, and selections that take the first marker along. */
+
+const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+
+/**
+ * Enter in a list, a quote or behind them: the next item (or quoted line) directly below. The
+ * library's own puts an empty line in front of it when the items of the list are apart (a
+ * "loose" list): the new item would come two lines down. On an empty item it ends the list
+ * at once (the library's own would first make the list a loose one).
+ */
+export const continueListItem: StateCommand = ({ state, dispatch }) => {
+  let made: Transaction | undefined;
+  if (!continueMarkup({ state, dispatch: (tr) => (made = tr) }) || !made) return false;
+  const changes: Array<{ from: number; to: number; insert: Text }> = [];
+  let joined = false;
+  made.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+    // (A line break, a line of only indentation or quote marks, a line break, then the item.)
+    const lines = inserted.toJSON();
+    if (lines.length >= 3 && lines[0] === '' && /^[ \t>]*$/.test(lines[1]!)) {
+      lines.splice(1, 1);
+      joined = true;
+    }
+    changes.push({ from, to, insert: Text.of(lines) });
+  });
+  if (!joined) {
+    dispatch(made);
+    return true;
+  }
+  const set = state.changes(changes);
+  dispatch(
+    state.update({
+      changes: set,
+      selection: state.selection.map(set, 1),
+      scrollIntoView: true,
+      userEvent: 'input',
+    }),
+  );
+  return true;
+};
 
 export const MARKER = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)/;
 
@@ -265,8 +307,9 @@ const renumber = EditorState.transactionFilter.of((tr) => {
 });
 
 /**
- * How wide a space is in the note's font, for the steps of nested lists (a step is as wide as
- * a marker and the space behind it; see `.cm-pm-indent`).
+ * How wide a space, a digit and a dot are in the note's font: the steps of nested lists (a step
+ * is as wide as a bullet and the space behind it; see `.cm-pm-indent`) and the room a number
+ * takes (`.cm-pm-number`).
  */
 const spaceWidth = ViewPlugin.fromClass(
   class {
@@ -287,10 +330,18 @@ const spaceWidth = ViewPlugin.fromClass(
           const canvas = document.createElement('canvas').getContext('2d');
           if (!canvas) return undefined;
           canvas.font = font;
-          return canvas.measureText(' ').width;
+          const width = (text: string) => canvas.measureText(text).width;
+          return {
+            space: width(' '),
+            // Numbers are drawn with digits of one width (as wide as the widest).
+            digit: Math.max(...'0123456789'.split('').map(width)),
+            dot: Math.max(width('.'), width(')')),
+          };
         },
-        write: (width) => {
-          if (width) view.dom.style.setProperty('--pm-space', `${width.toFixed(2)}px`);
+        write: (widths) => {
+          if (!widths) return;
+          for (const [name, px] of Object.entries(widths))
+            view.dom.style.setProperty(`--pm-${name}`, `${px.toFixed(2)}px`);
         },
       });
     }

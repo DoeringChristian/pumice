@@ -179,26 +179,163 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
-/** The indentation of a line that has nothing else yet, in the steps it is drawn in. */
+/** One piece of what stands in front of a list item's text (see `indentParts`). */
+interface IndentPart {
+  /** Columns of its line. */
+  from: number;
+  to: number;
+  cls: string;
+  style: string;
+  /** How wide it is drawn (CSS). */
+  width: string;
+  /** Whether it stands under an item's marker or is a whole step: a level, with its line. */
+  level: boolean;
+}
+
+const STEP = 'var(--pm-step)';
+/** A bullet (or a task's box) and the spaces behind it. */
+const bulletWidth = (spaces: number) => `(1.1em + ${spaces} * var(--pm-space, 0.28em))`;
+/** A number with its dot (or parenthesis) and the spaces behind it. */
+const numberWidth = (digits: number, spaces: number) =>
+  `(${digits} * var(--pm-digit, 0.6em) + var(--pm-dot, 0.3em) + ${spaces} * var(--pm-space, 0.28em))`;
+
+/** An item's number with what follows it, `10. `, drawn as one piece of its width. */
+function numberPart(marker: string): IndentPart {
+  const digits = /^\d+/.exec(marker)![0].length;
+  const spaces = marker.length - digits - 1;
+  return {
+    from: 0,
+    to: marker.length,
+    cls: 'cm-pm-number',
+    style: `--pm-digits:${digits};--pm-gap:${spaces}`,
+    width: numberWidth(digits, spaces),
+    level: true,
+  };
+}
+
+/**
+ * The indentation of a list line in the pieces it is drawn in. Under an item it is as wide as
+ * that item's marker (`1. ` as its number is drawn, `- ` as a bullet is), so the text, the rows
+ * it wraps to and the lines set in under it start at the same place. What is not under a
+ * marker: a step for each tab or two spaces, half a step for a single space.
+ */
+function indentParts(
+  state: EditorState,
+  line: { from: number; number: number; text: string },
+  indent: string,
+): IndentPart[] {
+  const above = indent.includes('\t') ? [] : itemsAbove(state, line, indent.length);
+  const parts: IndentPart[] = [];
+  for (let i = 0; i < indent.length;) {
+    const item = above.find((it) => it.from === i);
+    if (item) {
+      const spaces = item.to - item.from - item.digits - 1;
+      parts.push(
+        item.digits
+          ? {
+              from: i,
+              to: item.to,
+              cls: 'cm-pm-indent-number',
+              style: `--pm-digits:${item.digits};--pm-gap:${spaces}`,
+              width: numberWidth(item.digits, spaces),
+              level: true,
+            }
+          : {
+              from: i,
+              to: item.to,
+              cls: 'cm-pm-indent',
+              style: `--pm-gap:${spaces}`,
+              width: bulletWidth(spaces),
+              level: true,
+            },
+      );
+      i = item.to;
+      continue;
+    }
+    // (Two spaces are a step unless an item's marker starts at the second.)
+    const length =
+      indent[i] === '\t' || indent[i + 1] !== ' ' || above.some((it) => it.from === i + 1) ? 1 : 2;
+    if (indent[i] === '\t' || length === 2)
+      parts.push({
+        from: i,
+        to: i + length,
+        cls: 'cm-pm-indent',
+        style: '',
+        width: STEP,
+        level: true,
+      });
+    else
+      parts.push({
+        from: i,
+        to: i + 1,
+        cls: 'cm-pm-indent-half',
+        style: '',
+        width: `(${STEP} / 2)`,
+        level: false,
+      });
+    i += length;
+  }
+  return parts;
+}
+
+/**
+ * The items a line is set in under (a line of their text, or an item nested in them): where
+ * each one's marker is and where its text starts, as columns of its own line, and how many
+ * digits its number has (0: a bullet). Those whose text starts further in than `indent` are
+ * left out. A line of nothing but spaces is under the items the line above is in.
+ */
+function itemsAbove(
+  state: EditorState,
+  line: { from: number; number: number; text: string },
+  indent: number,
+): Array<{ from: number; to: number; digits: number }> {
+  const { doc } = state;
+  const blank = indent === line.text.length;
+  if (blank && line.number === 1) return [];
+  const start = blank
+    ? syntaxTree(state).resolveInner(line.from - 1, -1)
+    : syntaxTree(state).resolveInner(line.from + indent, 1);
+  const items: Array<{ from: number; to: number; digits: number }> = [];
+  for (let n: SyntaxNodeRef['node'] | null = start; n; n = n.parent) {
+    if (n.name !== 'ListItem') continue;
+    const mark = n.getChild('ListMark');
+    if (!mark) continue;
+    const markLine = doc.lineAt(mark.from);
+    if (markLine.number >= line.number) continue;
+    const from = mark.from - markLine.from;
+    const after = /^[ \t]*/.exec(markLine.text.slice(mark.to - markLine.from))![0].length;
+    // (Five spaces or more: the text starts after one, and the rest is set in code.)
+    const to = mark.to - markLine.from + (after >= 1 && after <= 4 ? after : 1);
+    if (to > indent) continue;
+    const digits = n.parent?.name === 'OrderedList' ? mark.to - mark.from - 1 : 0;
+    items.push({ from, to, digits });
+  }
+  return items.sort((a, b) => a.from - b.from);
+}
+
+/** The indentation of a line that has nothing else yet, in the pieces it is drawn in. */
 class IndentWidget extends WidgetType {
-  constructor(private readonly kinds: readonly string[]) {
+  constructor(private readonly parts: readonly IndentPart[]) {
     super();
   }
 
   toDOM(): HTMLElement {
     const box = document.createElement('span');
     box.className = 'cm-pm-indent-only';
-    for (const kind of this.kinds) {
+    for (const part of this.parts) {
       const step = document.createElement('span');
-      step.className = kind;
-      step.textContent = kind === 'cm-pm-indent' ? '  ' : ' ';
+      step.className = part.cls;
+      if (part.style) step.setAttribute('style', part.style);
+      step.textContent = ' '.repeat(part.to - part.from);
       box.append(step);
     }
     return box;
   }
 
   override eq(other: IndentWidget): boolean {
-    return other.kinds.join() === this.kinds.join();
+    const key = (parts: readonly IndentPart[]) =>
+      parts.map((p) => `${p.cls}:${p.style}:${p.to - p.from}`).join();
+    return key(other.parts) === key(this.parts);
   }
 }
 
@@ -2079,62 +2216,57 @@ function buildDecorations(view: EditorView): DecorationSet {
         }
       above = listed;
       if (!listed) continue;
-      let steps = 0;
-      let spare = 0;
-      const kinds: string[] = [];
-      for (let i = 0; i < indent.length;) {
-        // A step is a tab or two spaces; a single space left over is kept as it is.
-        const length = indent[i] === '\t' ? 1 : indent[i + 1] === ' ' ? 2 : 1;
-        if (indent[i] === '\t' || length === 2) {
-          steps++;
-          kinds.push('cm-pm-indent');
-          if (!blank)
-            decorations.push(
-              Decoration.mark({ class: 'cm-pm-indent' }).range(
-                line.from + i,
-                line.from + i + length,
-              ),
-            );
-        } else {
-          // Half a step: three spaces under `1. ` reach as far as the number does.
-          spare++;
-          kinds.push('cm-pm-indent-half');
-          if (!blank)
-            decorations.push(
-              Decoration.mark({ class: 'cm-pm-indent-half' }).range(
-                line.from + i,
-                line.from + i + 1,
-              ),
-            );
-        }
-        i += length;
-      }
+      // What stands in front of the text, piece by piece: the indentation (under each item
+      // above, as wide as that item's marker), then the line's own marker.
+      const parts = indentParts(state, line, indent);
+      for (const part of parts)
+        if (!blank)
+          decorations.push(
+            Decoration.mark({ class: part.cls, attributes: { style: part.style } }).range(
+              line.from + part.from,
+              line.from + part.to,
+            ),
+          );
       // A line of only the indentation: drawn as one piece, so the cursor at its end stands
       // behind it (where the text will be), not within its last step.
       if (blank)
         decorations.push(
-          Decoration.replace({ widget: new IndentWidget(kinds) }).range(line.from, line.to),
+          Decoration.replace({ widget: new IndentWidget(parts) }).range(line.from, line.to),
         );
-      // A long item wraps under its own text, not back at the edge of the page: the line hangs
-      // by the width of everything in front of the text (the steps, and the marker).
-      // A number takes half a step for each of its characters (`1. ` is three), whatever the
-      // width of its digits: the text behind it, the rows it wraps to and a line set in by
-      // hand under it (by as many spaces) all start at the same place.
-      const numbered = marker && /^\d/.test(marker) ? marker.length : 0;
+      // A number is as wide as its digits, its dot and the space behind it (measured in the
+      // note's font, see `spaceWidth`): a line set in under the item by as many spaces
+      // starts at its text too (see `indentParts`).
+      const numbered = marker && /^\d/.exec(marker) ? numberPart(marker) : undefined;
       if (numbered) {
         const at = line.from + indent.length;
         decorations.push(
-          Decoration.mark({
-            class: 'cm-pm-number',
-            attributes: { style: `--pm-chars:${numbered}` },
-          }).range(at, at + numbered),
+          Decoration.mark({ class: numbered.cls, attributes: { style: numbered.style } }).range(
+            at,
+            at + marker!.length,
+          ),
         );
+      }
+      // A long item wraps under its own text, not back at the edge of the page: the line hangs
+      // by the width of everything in front of the text. A faint line for each level it is in
+      // goes down all its rows.
+      const widths = parts.map((p) => p.width);
+      if (numbered) widths.push(numbered.width);
+      else if (marker) widths.push(bulletWidth(/[ \t]+$/.exec(marker)![0].length));
+      const guides: string[] = [];
+      let x = '0px';
+      for (const part of parts) {
+        if (part.level) guides.push(`calc(${x} + 0.5em) 0`);
+        x = `${x} + ${part.width}`;
       }
       decorations.push(
         Decoration.line({
           class: 'cm-pm-hang',
           attributes: {
-            style: `--pm-hang-steps:${steps + (marker && !numbered ? 1 : 0)};--pm-hang-chars:${spare + numbered};--pm-guides:${steps}`,
+            style:
+              `--pm-hang:calc(${widths.join(' + ') || '0px'});` +
+              (guides.length
+                ? `--pm-guide-img:${guides.map(() => 'linear-gradient(var(--border), var(--border))').join(', ')};--pm-guide-pos:${guides.join(', ')}`
+                : ''),
           },
         }).range(line.from),
       );

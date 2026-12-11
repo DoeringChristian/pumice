@@ -959,27 +959,41 @@ input.cm-pm-caption-id.is-editing {
 }
 
 /* ---- nested lists: even steps, and a line for each level above -------------------------- */
+/* (The widths of a space, a digit and a dot are measured in the note's font: see `spaceWidth`.) */
+.cm-content {
+  --pm-step: calc(1.1em + var(--pm-space, 0.28em));
+}
+/* Under a bullet: as wide as a bullet and the space behind it (a step). */
 .cm-pm-indent {
   position: relative;
   display: inline-block;
-  /* A marker (bullet or checkbox) and the space behind it. */
-  width: calc(1.1em + var(--pm-space, 0.28em));
+  width: calc(1.1em + var(--pm-gap, 1) * var(--pm-space, 0.28em));
   white-space: pre;
   vertical-align: top;
 }
 
-/* A single space of indentation, and each character of a number with its dot and space: half
-   a step. Everything in front of the text of a list item is counted in these, so the text, the
-   rows it wraps to and the lines set in under it by hand start at the same place. */
-.cm-pm-indent-half,
-.cm-pm-number {
+/* A single space of indentation that is not under a marker: half a step. */
+.cm-pm-indent-half {
   display: inline-block;
-  width: calc((1.1em + var(--pm-space, 0.28em)) / 2);
+  width: calc(var(--pm-step) / 2);
+  white-space: pre;
+  vertical-align: top;
+}
+/* A number with its dot and the space behind it, and the indentation under it: as wide as its
+   digits, dot and spaces, so the text, the rows it wraps to and the lines set in under it by
+   as many spaces start at the same place. */
+.cm-pm-number,
+.cm-pm-indent-number {
+  display: inline-block;
+  width: calc(
+    var(--pm-digits, 1) * var(--pm-digit, 0.6em) + var(--pm-dot, 0.3em) + var(--pm-gap, 1) *
+      var(--pm-space, 0.28em)
+  );
   white-space: pre;
   vertical-align: top;
 }
 .cm-pm-number {
-  width: calc(var(--pm-chars, 3) * (1.1em + var(--pm-space, 0.28em)) / 2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- the space around embedded media ------------------------------------------------------ */
@@ -1331,23 +1345,15 @@ input.cm-pm-caption-id.is-editing {
 /* A list item that wraps continues under its own text (see `cm-pm-hang` in the live preview):
    the line is set in by what stands in front of the text, and its first row set back out. */
 .pm-markdown-page .cm-line.cm-pm-hang {
-  --pm-hang: calc(
-    (var(--pm-hang-steps, 0) + var(--pm-hang-chars, 0) / 2) * (1.1em + var(--pm-space, 0.28em))
-  );
   padding-left: var(--pm-hang);
   text-indent: calc(-1 * var(--pm-hang));
 }
 /* The faint line for each level a nested item is in, under the middle of that level's marker:
    drawn on the whole line, so it goes on down the rows a long item wraps to. */
 .pm-markdown-page .cm-line.cm-pm-hang {
-  --pm-step: calc(1.1em + var(--pm-space, 0.28em));
-  background-image: repeating-linear-gradient(
-    to right,
-    var(--border) 0 1px,
-    transparent 1px var(--pm-step)
-  );
-  background-position: 0.5em 0;
-  background-size: calc(var(--pm-guides, 0) * var(--pm-step)) 100%;
+  background-image: var(--pm-guide-img, none);
+  background-position: var(--pm-guide-pos, 0 0);
+  background-size: 1px 100%;
   background-repeat: no-repeat;
 }
 /* What stands in the line (markers, pictures, formulas) starts where it is put. */
