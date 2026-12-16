@@ -10,6 +10,8 @@ import { createIcon } from '@pumice/ui';
 export interface Size {
   width: number;
   height?: number;
+  /** Written as it is, not rounded to a tenth of a percent (pictures made as high as another). */
+  exact?: boolean;
 }
 
 /**
@@ -100,8 +102,10 @@ export function snapWidth(
  * The number written into the note for a width on screen: its share of the line, as pixels
  * of the app's usual text width (the whole line is `TEXT_WIDTH`, half of it half of that).
  */
-const written = (width: number, line: number): number =>
-  Math.max(1, Math.round((Math.min(width, line) / line) * TEXT_WIDTH));
+const written = (width: number, line: number, exact = false): number => {
+  const share = (Math.min(width, line) / line) * TEXT_WIDTH;
+  return Math.max(1, exact ? share : Math.round(share));
+};
 
 /** The space between the embeds of a row (pixels; see the CSS). */
 const ROW_GAP = 12;
@@ -298,7 +302,7 @@ export function attachResizeHandle(
    * `row`: the widths of the others on its line, which made room (or took what was left):
    * in a row the widths add up to the whole line.
    */
-  commit: (size: Size, row?: Array<{ host: HTMLElement; width: number }>) => void,
+  commit: (size: Size, row?: Array<{ host: HTMLElement } & Size>) => void,
 ): void {
   // A drag is under way (a frame reports its size while it is dragged): leave it alone.
   if (host.classList.contains('is-resizing')) return;
@@ -358,6 +362,8 @@ export function attachResizeHandle(
     share: number;
     aspect: number | undefined;
     width: number;
+    /** Its width is written as it is (see `Size`). */
+    exact?: boolean;
     sized: boolean;
     css: string;
   }> = [];
@@ -472,18 +478,21 @@ export function attachResizeHandle(
         if (!snap || Math.abs(w - free) <= Math.abs(snap.width - free))
           snap = { name: 'same height', width: w };
     }
-    const width = Math.round(snap?.width ?? free);
+    // As high as the other is kept as it is: rounded, they would differ by a pixel or more.
+    const exact = snap?.name === 'same height';
+    const width = exact ? snap!.width : Math.round(snap?.width ?? free);
     // In a row the room it takes follows the drag, so it shows as it will be when let go.
     // (One that had no width shared the row evenly: it gets one with the first move.)
     setWidth(host, target, `${width}px`);
     if (row.length) {
       // What is left of the line is theirs, in the proportions they had.
-      const left = start.total - written(width, line);
+      const left = start.total - written(width, line, exact);
       const total = row.reduce((sum, o) => sum + o.share, 0);
       let given = 0;
       row.forEach((o, i) => {
         o.width =
           i === row.length - 1 ? left - given : Math.max(1, Math.round((left * o.share) / total));
+        o.exact = exact;
         given += o.width;
         setWidth(o.host, o.target, `${(o.width / TEXT_WIDTH) * line}px`);
       });
@@ -505,7 +514,7 @@ export function attachResizeHandle(
       label.textContent = `${snap ? `${snap.name} · ` : ''}${Math.round((width / line) * 100)}% × ${height}`;
     } else {
       // Pictures and videos keep their proportions.
-      size = { width: written(width, line) };
+      size = { width: written(width, line, exact), ...(exact ? { exact } : {}) };
       label.textContent = `${snap ? `${snap.name} · ` : ''}${Math.round((width / line) * 100)}%`;
     }
     place();
@@ -520,7 +529,9 @@ export function attachResizeHandle(
     if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
     if (size && e.type === 'pointerup')
       commit(size, [
-        ...row.filter((o) => o.width > 0).map((o) => ({ host: o.host, width: o.width })),
+        ...row
+          .filter((o) => o.width > 0)
+          .map((o) => ({ host: o.host, width: o.width, ...(o.exact ? { exact: true } : {}) })),
         // The others keep the room they had, also those without a width (which would
         // otherwise be laid out anew, and move the rest).
         ...rest.filter((o) => o.write).map((o) => ({ host: o.host, width: Math.round(o.width) })),
@@ -566,7 +577,7 @@ export function attachResizeHandle(
 function attachRowHandle(
   host: HTMLElement,
   setWidth: (box: HTMLElement, shown: HTMLElement | null, width: string) => void,
-  commit: (size: Size, row?: Array<{ host: HTMLElement; width: number }>) => void,
+  commit: (size: Size, row?: Array<{ host: HTMLElement } & Size>) => void,
 ): void {
   host.querySelector(':scope > .cm-pm-row-resize')?.remove();
   const grip = document.createElement('span');

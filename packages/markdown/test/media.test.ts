@@ -64,6 +64,13 @@ describe('writing a size', () => {
     expect(sized('![A](a.png) text', 233.33)).toBe('![A](a.png){width=33.3%} text');
     expect(sized('![[f.html]]', 350, 240.4)).toBe('![[f.html]]{width=50% height=240px}');
   });
+
+  it('writes an exact width to a hundredth of a percent', () => {
+    const exact = (line: string, width: number) =>
+      apply(line, mediaSizeChanges(line, mediaIn(line)[0]!, { width, exact: true }));
+    expect(exact('![[a.png]]', 592.34)).toBe('![[a.png]]{width=84.62%}');
+    expect(exact('![[a.png]]', 350)).toBe('![[a.png]]{width=50%}');
+  });
   it('replaces a size that is there, however it is written', () => {
     expect(sized('![[a.png|300]]', 350)).toBe('![[a.png]]{width=50%}');
     expect(sized('![[a.png|Cap|300x200]]{#fig-a}', 350)).toBe('![[a.png|Cap]]{#fig-a width=50%}');

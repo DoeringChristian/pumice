@@ -1422,15 +1422,18 @@ class EmbedWidget extends WidgetType {
           : undefined;
       return mediaSizeChanges(line.text, media, {
         width: size.width,
+        ...(size.exact ? { exact: true } : {}),
         ...(height ? { height } : {}),
         ...(ratio ? { ratio } : {}),
       }).map((c) => ({ ...c, from: line.from + c.from, to: line.from + c.to }));
     };
-    const resize = (size: Size, row: Array<{ host: HTMLElement; width: number }> = []) => {
+    const resize = (size: Size, row: Array<{ host: HTMLElement } & Size> = []) => {
       const changes = [
         ...sizeChanges(el, size),
         // The others on its line, whose widths changed with it (a height one has stays).
-        ...row.flatMap((o) => sizeChanges(o.host, { width: o.width }, true)),
+        ...row.flatMap((o) =>
+          sizeChanges(o.host, { width: o.width, ...(o.exact ? { exact: true } : {}) }, true),
+        ),
       ];
       if (!changes.length) return;
       // A cursor right behind a picture (where it is after pasting one) goes behind the width
