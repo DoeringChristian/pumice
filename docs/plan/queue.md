@@ -9,6 +9,9 @@ link to where they are worked out.
   change in its author's colour, with the author's name; optionally keep them marked until kept
   or undone ("keep until reviewed"). The assistant edits under its own name (presence), in
   small steps rather than one replaced range.
+- **Diff rendering** (asked 2026-12-17; what kind is still open): coloured `+`/`-` lines in a
+  ` ```diff ` block, what was deleted shown in the note beside a change not typed here, or
+  two versions of a note compared.
 
 ## Hosting and sharing ([05](05-collaboration.md))
 

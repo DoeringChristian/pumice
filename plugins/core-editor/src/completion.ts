@@ -79,6 +79,9 @@ function fenceSource(context: CompletionContext): CompletionResult | null {
   const before = context.matchBefore(/^\s*(`{3,}|~{3,})[\w+-]*$/);
   if (!before) return null;
   const mark = FENCE.exec(before.text)![1]!;
+  // Not before a letter of the language is typed (or asked for): Enter right behind the
+  // fence opens a plain block.
+  if (!context.explicit && before.text.endsWith(mark)) return null;
   const from = before.from + before.text.indexOf(mark) + mark.length;
   const indent = /^\s*/.exec(before.text)![0];
   const options: Completion[] = LANGUAGES.map(([lang, detail], i) => ({
@@ -380,6 +383,31 @@ const dollarTyping = Prec.high(
   }),
 );
 
+/**
+ * The third backtick closes with three, as the first one closes with one: ```|``` (Enter
+ * there opens a block with its closing fence), and one more adds one on both sides. Otherwise
+ * it would open a pair of its own, ```|`.
+ */
+const backtickTyping = Prec.high(
+  EditorView.inputHandler.of((view, from, to, text) => {
+    const { state } = view;
+    if (text !== '`' || from !== to || state.readOnly) return false;
+    if (state.selection.ranges.length > 1) return false;
+    const line = state.doc.lineAt(from);
+    const left = /`*$/.exec(line.text.slice(0, from - line.from))![0].length;
+    const right = /^`*/.exec(line.text.slice(from - line.from))![0].length;
+    // ``|: the third, and three to close. ```|```: one more on both sides.
+    const insert = left === 2 && right === 0 ? '````' : left >= 3 && left === right ? '``' : '';
+    if (!insert) return false;
+    view.dispatch({
+      changes: { from, insert },
+      selection: { anchor: from + 1 },
+      userEvent: 'input.type',
+    });
+    return true;
+  }),
+);
+
 /** Asks the contributed sources in order; the first with suggestions is shown. */
 async function allSources(context: CompletionContext): Promise<CompletionResult | null> {
   for (const source of context.state.facet(editorCompletions)) {
@@ -406,6 +434,7 @@ export function completionExtension(opts: { closeLeft?: () => boolean } = {}): E
     editorCompletions.of(mathSource),
     closeBlockOnEnter,
     dollarTyping,
+    backtickTyping,
     // `$` closes like a quote: `$|$`, and typing the second one steps over it. A bracket
     // also closes right in front of the `$` that ends a formula (`$\frac{|$`).
     EditorState.languageData.of(() => [
