@@ -94,3 +94,78 @@ describe('VaultImpl', () => {
     expect(vault.availablePath('', 'Untitled', 'md')).toBe('Untitled 2.md');
   });
 });
+
+/** A disk like those of macOS and Windows: `Bar.md` and `bar.md` are one file, a move overwrites. */
+async function caseBlind(files: Record<string, string>) {
+  const { platform, vault, changes } = await setup(files);
+  const { fs } = platform;
+  const real = async (path: string) =>
+    (await fs.list()).find((s) => s.path.toLowerCase() === path.toLowerCase());
+  const move = fs.rename.bind(fs);
+  fs.stat = async (path) => {
+    const found = await real(path);
+    return found ? { ...found, path } : null;
+  };
+  fs.rename = async (from, to) => {
+    const there = await real(to);
+    if (there && there.path !== from) await fs.remove(there.path);
+    await move(from, to);
+  };
+  /** What the system reports after files changed: only names, looked up without their case. */
+  const report = async (...paths: string[]) => {
+    fs.external.touch(paths);
+    await vault.settled();
+  };
+  return { platform, vault, changes, report };
+}
+
+describe('names that differ only in case', () => {
+  const paths = (vault: VaultImpl) =>
+    vault
+      .files()
+      .map((f) => f.path)
+      .sort();
+
+  it('never overwrites another file by a rename', async () => {
+    const { platform, vault } = await caseBlind({ 'Foo.md': 'foo', 'Bar.md': 'bar' });
+    await expect(vault.rename('Foo.md', 'bar.md')).rejects.toThrow(/exists/);
+    expect(platform.fs.snapshot()).toEqual({ 'Foo.md': 'foo', 'Bar.md': 'bar' });
+    expect(paths(vault)).toEqual(['Bar.md', 'Foo.md']);
+  });
+
+  it('never overwrites a file it does not know of yet', async () => {
+    const { platform, vault } = await caseBlind({ 'Foo.md': 'foo' });
+    await platform.fs.write('New.md', 'new'); // (Not reported yet.)
+    await expect(vault.rename('Foo.md', 'New.md')).rejects.toThrow(/exists/);
+    expect(platform.fs.snapshot()).toEqual({ 'Foo.md': 'foo', 'New.md': 'new' });
+  });
+
+  it('shows a file once after its case was changed', async () => {
+    const { vault, report } = await caseBlind({ 'Case.md': 'x', 'Dir/a.md': 'a' });
+    await vault.rename('Case.md', 'case.md');
+    await vault.rename('Dir', 'dir');
+    await report('Case.md', 'case.md', 'Dir', 'Dir/a.md', 'dir', 'dir/a.md');
+    expect(paths(vault)).toEqual(['case.md', 'dir/a.md']);
+    expect(vault.folders().map((f) => f.path)).toEqual(['dir']);
+  });
+
+  it('follows a change of case made outside', async () => {
+    const { platform, vault, report } = await caseBlind({ 'Case.md': 'x' });
+    await platform.fs.rename('Case.md', 'case.md');
+    await report('Case.md', 'case.md');
+    expect(paths(vault)).toEqual(['case.md']);
+  });
+});
+
+it('does not take a file for deleted while it is being renamed', async () => {
+  const { platform, vault, changes } = await setup({ 'a.md': 'a' });
+  const move = platform.fs.rename.bind(platform.fs);
+  platform.fs.rename = async (from, to) => {
+    await move(from, to);
+    platform.fs.external.touch([from, to]);
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  await vault.rename('a.md', 'b.md');
+  await vault.settled();
+  expect(changes.map((c) => c.type)).toEqual(['rename']);
+});

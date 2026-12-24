@@ -511,8 +511,12 @@
   margin-left: -12px;
 }
 
-/* The label of a figure, beside its caption while the pointer is on the figure */
+/* The label of a figure, beside its caption while the pointer is on the figure. It hangs after
+   the caption without taking room in it: a centred caption stays centred under its figure,
+   also while the label is hidden (under a narrow figure it would have wrapped the caption). */
 .cm-pm-caption-id {
+  position: absolute;
+  white-space: nowrap;
   margin-left: 8px;
   padding: 0 5px;
   border-radius: 4px;
@@ -1101,9 +1105,16 @@ input.cm-pm-caption-id.is-editing {
   cursor: text;
 }
 .cm-pm-embed:hover > .cm-pm-caption.is-empty,
-.cm-pm-embed:hover > .cm-pm-caption > .cm-pm-caption-offer,
+.cm-pm-embed:hover > .cm-pm-caption .cm-pm-caption-offer,
 .cm-pm-block-code:hover > .cm-pm-caption.is-empty {
   visibility: visible;
+}
+.cm-pm-caption-hang {
+  position: absolute;
+  white-space: nowrap;
+}
+.cm-pm-caption-hang > .cm-pm-caption-id {
+  position: static;
 }
 /* Under a frame block: only while it has no caption of its own (which is text under it). */
 .cm-pm-block-code.has-text-caption > .cm-pm-frame-caption-offer,

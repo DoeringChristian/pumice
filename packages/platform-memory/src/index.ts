@@ -51,6 +51,8 @@ export class MemoryFs implements PlatformFs, PlatformWatcher {
       const events = this.moveTree(normalizePath(from), normalizePath(to));
       this.emit(events);
     },
+    /** Only the report that something happened at these paths (systems say no more than that). */
+    touch: (paths: string[]) => this.emit(paths.map((path) => ({ type: 'modify', path }))),
   };
 
   watch(listener: (events: FsWatchEvent[]) => void): () => void {

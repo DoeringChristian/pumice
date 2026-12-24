@@ -123,11 +123,43 @@ export function numberRendered(container: HTMLElement, markdown: string): Number
 }
 
 /**
+ * A row of figures in a list item or a table's cell, which hold their text without a paragraph
+ * (also a line written right below an item: it belongs to it), becomes a paragraph, which is
+ * what is laid out as a row. The rest of the item stays as it is.
+ */
+function rowsOutsideParagraphs(container: HTMLElement): void {
+  for (const host of container.querySelectorAll('li, td, th, dd')) {
+    let row: ChildNode[] = [];
+    let between: ChildNode[] = [];
+    const end = () => {
+      if (row.length > 1) {
+        const p = document.createElement('p');
+        p.className = 'pm-figure-row';
+        row[0]!.before(p);
+        p.append(...row);
+      }
+      row = [];
+      between = [];
+    };
+    for (const node of [...host.childNodes]) {
+      if (node instanceof Element && node.matches('.pm-embed-box')) {
+        row.push(...between, node);
+        between = [];
+      } else if (node.nodeType === Node.TEXT_NODE && !/\S|\n/.test(node.textContent ?? '')) {
+        if (row.length) between.push(node);
+      } else end();
+    }
+    end();
+  }
+}
+
+/**
  * Lines of a paragraph that hold figures become paragraphs of their own: two lines of two
  * pictures each are two rows, as they are where the note is written (a paragraph is one
  * block to the renderer, and all four would share one row that wraps where it likes).
  */
 export function splitFigureLines(container: HTMLElement): void {
+  rowsOutsideParagraphs(container);
   for (const p of [...container.querySelectorAll('p')]) {
     if (!p.querySelector(':scope > .pm-embed')) continue;
     const lines: Node[][] = [[]];

@@ -157,14 +157,17 @@ const editText = (raw: string) => unescapeCell(raw).replace(/<br\s*\/?>/gi, '\n'
 class TableWidget extends WidgetType {
   constructor(
     readonly source: string,
-    readonly from: number,
     readonly deps: TableDeps,
   ) {
     super();
   }
 
+  /**
+   * Where the table is in the note does not matter (what needs it asks for it, see `locate`): if
+   * it did, every key pressed above a table would draw all of its cells anew.
+   */
   override eq(other: TableWidget): boolean {
-    return other.source === this.source && other.from === this.from && other.epoch === this.epoch;
+    return other.source === this.source && other.epoch === this.epoch;
   }
 
   /** Made for reading or for writing: its cells can be typed in, or not (see `drawnFor`). */
@@ -799,7 +802,7 @@ function buildTables(state: EditorState, deps: TableDeps): DecorationSet {
     const source = state.sliceDoc(t.from, t.to);
     if (!parseTable(source)) continue;
     out.push(
-      Decoration.replace({ widget: new TableWidget(source, t.from, deps), block: true }).range(
+      Decoration.replace({ widget: new TableWidget(source, deps), block: true }).range(
         t.from,
         t.to,
       ),

@@ -1,5 +1,5 @@
 import type { VaultPath } from '@pumice/platform';
-import type { Event } from '../lifecycle';
+import type { Disposable, Event } from '../lifecycle';
 import { defineService } from '../service';
 
 export interface VaultFile {
@@ -55,6 +55,12 @@ export interface VaultApi {
   /** Re-reads the file tree and reports external changes (mobile resume, manual refresh). */
   rescan(): Promise<void>;
   readonly onDidChange: Event<VaultChange[]>;
+  /**
+   * Called before a file or folder is renamed or deleted here, which waits for `prepare`: what
+   * is not yet written is written then, and nothing after it until what `prepare` gave back is
+   * called (the file has moved, or could not be moved).
+   */
+  onWillMove(prepare: (path: VaultPath) => Promise<() => void>): Disposable;
 }
 
 export const Vault = defineService<VaultApi>('core.vault');

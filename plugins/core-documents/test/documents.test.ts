@@ -216,3 +216,62 @@ describe('reconciliation fuzz', () => {
     expect(conflicts / seeds.length).toBeLessThan(2);
   }, 60_000);
 });
+
+describe('renaming and deleting a note with unsaved text', () => {
+  const slow = async (files: Record<string, string>) => {
+    const platform = createMemoryPlatform({ files });
+    const vault = new VaultImpl(platform);
+    await vault.load();
+    const docs = new DocumentsImpl(vault, { saveDelay: 10 });
+    docs.registerCodec(markdownCodec);
+    return { platform, vault, docs };
+  };
+
+  it('writes the text before the note is deleted', async () => {
+    const { platform, vault, docs } = await slow({ 'f/a.md': 'text' });
+    let trashed: string | undefined;
+    const remove = platform.fs.remove.bind(platform.fs);
+    platform.fs.remove = async (path) => {
+      trashed = platform.fs.snapshot()['f/a.md'];
+      await sleep(30);
+      await remove(path);
+    };
+    const h = await docs.open('f/a.md');
+    markdownText(h.doc).insert(4, ' last words');
+    const deleted = vault.delete('f');
+    await sleep(15);
+    markdownText(h.doc).insert(0, 'too late ');
+    await deleted;
+    await sleep(40);
+    expect(trashed).toBe('text last words');
+    expect(platform.fs.snapshot()).toEqual({});
+  });
+
+  it('writes what is typed during a rename to the new name only', async () => {
+    const { platform, vault, docs } = await slow({ 'a.md': 'text' });
+    const move = platform.fs.rename.bind(platform.fs);
+    platform.fs.rename = async (from, to) => {
+      await move(from, to);
+      await sleep(40);
+    };
+    const h = await docs.open('a.md');
+    const renamed = vault.rename('a.md', 'b.md');
+    await sleep(5);
+    markdownText(h.doc).insert(4, ' more');
+    await renamed;
+    await sleep(40);
+    expect(platform.fs.snapshot()).toEqual({ 'b.md': 'text more' });
+  });
+
+  it('goes on saving when the file could not be moved', async () => {
+    const { platform, vault, docs } = await slow({ 'a.md': 'text' });
+    platform.fs.rename = async () => {
+      throw new Error('EPERM');
+    };
+    const h = await docs.open('a.md');
+    await expect(vault.rename('a.md', 'b.md')).rejects.toThrow('EPERM');
+    markdownText(h.doc).insert(4, ' more');
+    await sleep(40);
+    expect(platform.fs.snapshot()).toEqual({ 'a.md': 'text more' });
+  });
+});

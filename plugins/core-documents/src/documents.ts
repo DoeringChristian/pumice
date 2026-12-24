@@ -123,7 +123,7 @@ export class DocumentsImpl implements DocumentsApi, Disposable {
   private readonly opening = new Map<VaultPath, Promise<OpenDocument>>();
   private readonly codecs: DocumentCodec[] = [];
   private readonly providers: DocumentProvider[] = [];
-  private readonly subscription: Disposable;
+  private readonly subscriptions: Disposable[];
   readonly saveDelay: number;
   private readonly now: () => Date;
   readonly changed = new Emitter<VaultPath>();
@@ -137,7 +137,10 @@ export class DocumentsImpl implements DocumentsApi, Disposable {
   ) {
     this.saveDelay = options.saveDelay ?? 1000;
     this.now = options.now ?? (() => new Date());
-    this.subscription = vault.onDidChange((changes) => this.onVaultChange(changes));
+    this.subscriptions = [
+      vault.onDidChange((changes) => this.onVaultChange(changes)),
+      vault.onWillMove((path) => this.holdSaves(path)),
+    ];
   }
 
   registerCodec(codec: DocumentCodec): Disposable {
@@ -205,7 +208,7 @@ export class DocumentsImpl implements DocumentsApi, Disposable {
   }
 
   dispose(): void {
-    this.subscription.dispose();
+    for (const s of this.subscriptions) s.dispose();
     this.changed.dispose();
     this.opened.dispose();
     for (const doc of this.open_.values()) doc.dispose();
@@ -292,6 +295,21 @@ export class DocumentsImpl implements DocumentsApi, Disposable {
         });
       },
     };
+  }
+
+  /**
+   * Before a file (or the folder it is in) is moved or deleted: its unsaved text is written, and
+   * what is typed from then on waits. Written meanwhile, it would bring the old file back.
+   */
+  private async holdSaves(path: VaultPath): Promise<() => void> {
+    const within = (p: VaultPath) => p === path || p.startsWith(`${path}/`);
+    await Promise.allSettled([...this.opening].filter(([p]) => within(p)).map(([, doc]) => doc));
+    const docs = [...this.open_.values()].filter((d) => within(d.path));
+    await Promise.all(docs.map((d) => d.save()));
+    let release = () => {};
+    const moved = new Promise<void>((resolve) => (release = resolve));
+    for (const d of docs) void d.run(() => moved);
+    return release;
   }
 
   private onVaultChange(changes: VaultChange[]): void {

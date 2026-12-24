@@ -1158,6 +1158,13 @@ function setCaption(host: HTMLElement, view: EditorView, of: EmbedWidget): void 
     number.textContent = of.label;
     el.append(number);
   }
+  // After a number, the offer and the label hang beside it, taking no room: the number stays
+  // centred under the figure.
+  const hang = of.label ? document.createElement('span') : el;
+  if (hang !== el) {
+    hang.className = 'cm-pm-caption-hang';
+    el.append(hang);
+  }
   if (offer) {
     const text = document.createElement('span');
     text.className = 'cm-pm-caption-offer';
@@ -1167,10 +1174,10 @@ function setCaption(host: HTMLElement, view: EditorView, of: EmbedWidget): void 
       e.stopPropagation();
       enterCaption(view, view.posAtDOM(host));
     });
-    el.append(text);
+    hang.append(text);
   }
   if (of.id)
-    el.append(
+    hang.append(
       labelChip(view, of.id, (name) =>
         view.state
           .facet(previewDeps)

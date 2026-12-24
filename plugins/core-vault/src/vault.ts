@@ -4,6 +4,8 @@ import {
   dirname,
   joinPath,
   normalizePath,
+  toDisposable,
+  type Disposable,
   type VaultApi,
   type VaultChange,
   type VaultEntry,
@@ -38,13 +40,17 @@ function sameStat(entry: VaultEntry | undefined, stat: FileStat): boolean {
   return entry.kind === 'folder' || (entry.size === stat.size && entry.mtime === stat.mtime);
 }
 
+/** The same for names that a disk may take for one (macOS and Windows do not mind the case). */
+const folded = (path: VaultPath): string => path.normalize('NFC').toLowerCase();
+
 export class VaultImpl implements VaultApi {
   private entries = new Map<VaultPath, VaultEntry>();
   private readonly changed = new Emitter<VaultChange[]>();
   readonly onDidChange = this.changed.event;
   private unwatch?: () => void;
-  /** Serializes watcher batches so stats are applied in order. */
+  /** Serializes watcher batches, renames and deletes: none sees another's half-done work. */
   private queue: Promise<void> = Promise.resolve();
+  private readonly movers = new Set<(path: VaultPath) => Promise<() => void>>();
 
   constructor(private readonly platform: Platform) {}
 
@@ -60,6 +66,28 @@ export class VaultImpl implements VaultApi {
     this.unwatch = this.platform.watcher?.watch((events) => {
       this.queue = this.queue.then(() => this.applyExternal(events)).catch((e) => console.error(e));
     });
+  }
+
+  onWillMove(prepare: (path: VaultPath) => Promise<() => void>): Disposable {
+    this.movers.add(prepare);
+    return toDisposable(() => this.movers.delete(prepare));
+  }
+
+  /** Runs a rename or delete of `path` on its own, with everything unsaved in it written first. */
+  private moving<T>(path: VaultPath, task: () => Promise<T>): Promise<T> {
+    const done = this.queue.then(async () => {
+      const release = await Promise.all([...this.movers].map((prepare) => prepare(path)));
+      try {
+        return await task();
+      } finally {
+        for (const r of release) r();
+      }
+    });
+    this.queue = done.then(
+      () => undefined,
+      () => undefined,
+    );
+    return done;
   }
 
   dispose(): void {
@@ -149,10 +177,19 @@ export class VaultImpl implements VaultApi {
   async rename(from: VaultPath, to: VaultPath): Promise<VaultEntry> {
     const src = normalizePath(from);
     const dst = this.checkPath(to);
+    return this.moving(src, () => this.move(src, dst));
+  }
+
+  private async move(src: VaultPath, dst: VaultPath): Promise<VaultEntry> {
     const entry = this.entries.get(src);
     if (!entry) throw new Error(`'${src}' does not exist`);
     if (src === dst) return entry;
-    if (this.entries.has(dst) && src.toLowerCase() !== dst.toLowerCase())
+    // Asked of the disk too: it may hold a file not known here yet, or take `bar` for `Bar`.
+    // (Another spelling of the same name is found there as the file itself.)
+    if (
+      this.entries.has(dst) ||
+      (folded(src) !== folded(dst) && (await this.platform.fs.stat(dst)))
+    )
       throw new Error(`'${dst}' already exists`);
     const changes = this.addMissingParents(dst);
     await this.platform.fs.rename(src, dst);
@@ -174,10 +211,11 @@ export class VaultImpl implements VaultApi {
 
   async delete(path: VaultPath): Promise<void> {
     const p = normalizePath(path);
-    const entry = this.entries.get(p);
-    if (!entry) throw new Error(`'${p}' does not exist`);
-    await this.platform.fs.remove(p, { trash: true });
-    this.changed.fire(this.removeTree(p, false));
+    return this.moving(p, async () => {
+      if (!this.entries.has(p)) throw new Error(`'${p}' does not exist`);
+      await this.platform.fs.remove(p, { trash: true });
+      this.changed.fire(this.removeTree(p, false));
+    });
   }
 
   availablePath(folder: VaultPath, base: string, extension: string): VaultPath {
@@ -207,8 +245,23 @@ export class VaultImpl implements VaultApi {
     const paths = [...new Set(events.map((e) => normalizePath(e.path)))].filter(
       (p) => !isIgnored(p),
     );
+    const spellings = new Map<string, VaultPath[]>();
+    // (A name not known yet may be another spelling of one that is; our own saves are known.)
+    const known = paths.every((p) => this.entries.has(p));
+    for (const p of known ? [] : new Set([...this.entries.keys(), ...paths])) {
+      const key = folded(p);
+      const same = spellings.get(key);
+      if (same) same.push(p);
+      else spellings.set(key, [p]);
+    }
+    let onDisk: Set<VaultPath> | undefined;
     for (const path of paths) {
-      const stat = await this.platform.fs.stat(path);
+      let stat = await this.platform.fs.stat(path);
+      // Known by two spellings: the disk may find one file by both. Its list has the real one.
+      if (stat && (spellings.get(folded(path))?.length ?? 0) > 1) {
+        onDisk ??= new Set((await this.platform.fs.list()).map((s) => s.path));
+        if (!onDisk.has(path)) stat = null;
+      }
       if (!stat) {
         if (this.entries.has(path)) changes.push(...this.removeTree(path, true));
         continue;

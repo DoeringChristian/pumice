@@ -475,6 +475,14 @@ const handlers: Record<string, Handler> = {
   },
   'fs.rename': async (s, from, to) => {
     const target = s.abs(to);
+    // The system would replace a file that is there. (Found under a name that differs only in
+    // its case, it can be the file itself.)
+    const [old, there] = await Promise.all([
+      fs.lstat(s.abs(from)),
+      fs.lstat(target).catch(() => null),
+    ]);
+    if (there && (there.ino !== old.ino || there.dev !== old.dev))
+      throw new Error(`'${String(to)}' already exists`);
     await fs.mkdir(dirname(target), { recursive: true });
     await fs.rename(s.abs(from), target);
   },

@@ -66,6 +66,8 @@ body{margin:0!important;padding:0!important;background:var(--bg)!important;color
   .pm-export-theme{display:none}
   h1,h2,h3,h4,h5,h6{break-after:avoid}
   figure,img,video,iframe,pre,table,blockquote,.pm-frame,.katex-display,.callout{break-inside:avoid}
+  /* Pictures beside each other stay so, and a picture stays with its caption. */
+  .pm-rendered p:has(> .pm-embed-box ~ .pm-embed-box),.pm-embed-box:has(> .pm-embed-media){break-inside:avoid}
   a{color:inherit;text-decoration:none}
 }
 `;

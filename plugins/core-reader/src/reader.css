@@ -337,6 +337,10 @@ audio.pm-embed-media {
   max-width: var(--embed-w, none);
   min-width: 0;
 }
+/* A row in a list item or a table's cell (see `rowsOutsideParagraphs`). */
+.pm-rendered p.pm-figure-row {
+  margin: 4px 0;
+}
 /* The lines of one paragraph, each a paragraph of its own (see `splitFigureLines`). */
 .pm-rendered p.pm-line-before {
   margin-bottom: 4px;
